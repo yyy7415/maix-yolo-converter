@@ -1,0 +1,29 @@
+# Path-free distribution defaults. Runtime settings are written to <data_root>/config/settings.yaml.
+settings_version: 17
+data_root: maix_yolo_data
+theme_mode: night
+python_executable: ''
+conversion_python_executable: ''
+environment_setup_completed: false
+preferred_device: ''
+prepared_devices: []
+toolchain_versions: {}
+toolchain_containers:
+  MaixCAM: maix-yolo-maixcam-v3-2
+  MaixCAM2: maix-yolo-maixcam2-v6-0
+toolchain_manifest_hash: ''
+setup_state: {}
+output_dir: maix_yolo_data\outputs
+workspace_root_dir: maix_yolo_data\workspaces
+yolo_model_cache_dir: maix_yolo_data\models\yolo
+annotation_cache_dir: maix_yolo_data\models\annotation
+onboarding_completed: false
+guide_progress: {}
+guide_content_version: 3
+maixcam_backend: auto
+maixcam_docker_container: maix-yolo-maixcam-v3-2
+maixcam_docker_workdir: /workspace
+maixcam2_backend: auto
+maixcam2_docker_container: maix-yolo-maixcam2-v6-0
+maixcam2_docker_workdir: /workspace/data
+maixcam2_docker_pulsar2_cmd: /opt/pulsar2/pulsar2

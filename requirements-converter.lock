@@ -1,0 +1,13 @@
+# Fixed top-level dependency set for the project-local CPU conversion environment.
+# Release packaging records this file's SHA-256 in bootstrap.json/setup history.
+--extra-index-url https://download.pytorch.org/whl/cpu
+PySide6==6.8.3
+onnx==1.17.0
+PyYAML==6.0.2
+Jinja2==3.1.6
+pydantic==2.11.7
+numpy==2.1.3
+Pillow==11.3.0
+torch==2.7.1+cpu
+torchvision==0.22.1+cpu
+ultralytics==8.3.169

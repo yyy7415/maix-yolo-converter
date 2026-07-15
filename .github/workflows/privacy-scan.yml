@@ -1,0 +1,20 @@
+name: Privacy scan
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  privacy-scan:
+    runs-on: windows-latest
+    steps:
+      - name: Check out complete history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Scan tracked files and Git history
+        shell: pwsh
+        run: ./scripts/privacy_scan.ps1

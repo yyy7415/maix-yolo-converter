@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "toolchains": {
+    "MaixCAM": {
+      "version": "tpu-mlir 1.28.1",
+      "image": "sophgo/tpuc_dev:v3.2",
+      "image_digest": "sha256:55a772b5d535054b6dac75957a4c8c4ec81199e4e94b8879a7131e5843861d09",
+      "configured_image": "maix-yolo/tpuc_dev:v3.2-tpu-mlir-1.28.1",
+      "container_name": "maix-yolo-maixcam-v3-2",
+      "mount_target": "/workspace",
+      "download_bytes": 12884901888,
+      "expanded_bytes": 16106127360,
+      "minimum_free_bytes": 21474836480,
+      "official_guide": "https://wiki.sipeed.com/maixpy/doc/zh/ai_model_converter/maixcam.html",
+      "sources": ["docker://sophgo/tpuc_dev:v3.2"],
+      "offline_filename": "tpuc_dev_v3.2.tar",
+      "offline_sha256": "",
+      "sha256_url": "",
+      "validation_commands": ["model_transform.py --version", "run_calibration.py --help", "model_deploy.py --help"]
+    },
+    "MaixCAM2": {
+      "version": "Pulsar2 6.0",
+      "image": "pulsar2:6.0",
+      "image_digest": "",
+      "configured_image": "pulsar2:6.0",
+      "container_name": "maix-yolo-maixcam2-v6-0",
+      "mount_target": "/workspace/data",
+      "download_bytes": 5476436874,
+      "expanded_bytes": 26843545600,
+      "minimum_free_bytes": 32212254720,
+      "official_guide": "https://wiki.sipeed.com/maixpy/doc/zh/ai_model_converter/maixcam2.html",
+      "sources": [
+        "https://www.modelscope.cn/models/AXERA-TECH/Pulsar2/resolve/master/6.0/ax_pulsar2_6.0.tar.gz",
+        "https://huggingface.co/AXERA-TECH/Pulsar2/resolve/main/6.0/ax_pulsar2_6.0.tar.gz"
+      ],
+      "offline_filename": "ax_pulsar2_6.0.tar.gz",
+      "offline_sha256": "72caba98559a82d0e9a1a13116572f8e7402e4c7609c6a179e47862bdb640ec9",
+      "sha256_url": "",
+      "validation_commands": ["/opt/pulsar2/pulsar2 --version", "/opt/pulsar2/pulsar2 build --help"]
+    }
+  }
+}

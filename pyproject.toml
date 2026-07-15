@@ -1,0 +1,48 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "maix-yolo-converter"
+version = "0.1.0"
+description = "Desktop smart calling layer for converting YOLO ONNX/PT models to MaixCAM/MaixCAM2 deployment packages."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "PySide6>=6.7",
+  "onnx>=1.15",
+  "PyYAML>=6.0",
+  "jinja2>=3.1",
+  "pydantic>=2.0",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8.0"]
+analysis = ["numpy>=1.26", "matplotlib>=3.8", "Pillow>=10.0"]
+annotation = [
+  "torch>=2.2",
+  "torchvision>=0.17",
+  "transformers>=4.45",
+  "Pillow>=10.0",
+  "huggingface-hub>=0.25",
+  "safetensors>=0.4",
+  "truststore>=0.10",
+  "keyring>=25",
+  "ctranslate2>=4.0,<5",
+  "sentencepiece>=0.2,<0.3",
+]
+
+[project.scripts]
+maix-yolo-converter = "maix_yolo_converter.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"maix_yolo_converter.presentation.assets.icons" = ["*.svg"]
+"maix_yolo_converter.resources" = ["*.json"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = ["--basetemp=maix_yolo_data/test_runtime/pytest"]
