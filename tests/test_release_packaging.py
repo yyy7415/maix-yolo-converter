@@ -52,6 +52,7 @@ def test_release_stage_is_small_and_contains_no_models_or_data(tmp_path: Path):
     assert manifest["includes_toolchains"] is False
     assert (stage / "MaixYoloConverter.exe").stat().st_size < 256 * 1024
     assert (stage / "src" / "maix_yolo_converter" / "main.py").is_file()
+    assert not list(stage.rglob("*.egg-info"))
     assert sum(path.stat().st_size for path in stage.rglob("*") if path.is_file()) < 5 * 1024 * 1024
     forbidden = {".pt", ".onnx", ".mlir", ".cvimodel", ".axmodel", ".npz", ".jpg", ".png"}
     assert not [path for path in stage.rglob("*") if path.is_file() and path.suffix.lower() in forbidden]

@@ -8,6 +8,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "release_helpers.ps1")
 
 $ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 if (-not $ReleaseRoot) {
@@ -60,7 +61,9 @@ foreach ($relative in $rootFiles) {
 
 $sourceRoot = Join-Path $ProjectRoot "src"
 Get-ChildItem -LiteralPath $sourceRoot -Recurse -File | Where-Object {
-    $_.Extension -notin @(".pyc", ".pyo") -and $_.FullName -notmatch '[\\/]__pycache__[\\/]'
+    $_.Extension -notin @(".pyc", ".pyo") -and
+    $_.FullName -notmatch '[\\/]__pycache__[\\/]' -and
+    $_.FullName -notmatch '[\\/][^\\/]+\.egg-info[\\/]'
 } | ForEach-Object {
     $relative = $_.FullName.Substring($sourceRoot.Length).TrimStart('\', '/')
     $target = Join-Path (Join-Path $StageRoot "src") $relative
@@ -86,7 +89,7 @@ $manifestFiles = @($stageFiles | Sort-Object FullName | ForEach-Object {
     [ordered]@{
         path = $_.FullName.Substring($StageRoot.Length).TrimStart('\', '/').Replace('\', '/')
         bytes = $_.Length
-        sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        sha256 = Get-Sha256Hex $_.FullName
     }
 })
 $manifest = [ordered]@{

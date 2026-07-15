@@ -125,7 +125,7 @@ npz compare FAILED.
         return 1
 
 
-def test_workflow_docker_syncs_inputs_before_convert_and_outputs_after(tmp_path: Path):
+def test_workflow_docker_syncs_inputs_before_convert_and_outputs_after(tmp_path: Path, monkeypatch):
     onnx_path = create_tiny_onnx(tmp_path / "tiny.onnx")
     calib_dir = tmp_path / "calib"
     calib_dir.mkdir()
@@ -136,6 +136,23 @@ def test_workflow_docker_syncs_inputs_before_convert_and_outputs_after(tmp_path:
         maixcam_backend="docker",
         maixcam_docker_container="my_tpu_env",
         templates=ToolTemplates(maixcam_docker="docker exec {maixcam_docker_container} bash -lc \"echo convert {docker_onnx_path} {docker_test_image} {docker_calib_dir} {docker_cvimodel_path}\""),
+    )
+    monkeypatch.setattr(workflow, "check_toolchain_commands", lambda: {
+        "model_transform.py": "MISSING",
+        "run_calibration.py": "MISSING",
+        "model_deploy.py": "MISSING",
+        "pulsar2": "MISSING",
+    })
+    monkeypatch.setattr(
+        workflow,
+        "docker_container",
+        lambda _name: DockerContainer("id", "my_tpu_env", "test/image", "Up 1 minute"),
+    )
+    monkeypatch.setattr(workflow, "docker_bind_mounts", lambda _name: [])
+    monkeypatch.setattr(
+        workflow,
+        "docker_exec_check",
+        lambda _name, commands: {command: f"/usr/bin/{command}" for command in commands},
     )
     runner = RecordingRunner()
     req = ConversionRequest(

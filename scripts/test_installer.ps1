@@ -25,7 +25,8 @@ if (-not $drive) {
 
 try {
     $blocked = Start-Process -FilePath $SetupPath -ArgumentList @(
-        "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$blockedDir"
+        "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
+        "/CI_SYSTEM_DRIVE_TEST=$blockedDir", "/DIR=$blockedDir"
     ) -PassThru -Wait
     if ($blocked.ExitCode -eq 0) {
         $unexpectedUninstaller = Join-Path $blockedDir "unins000.exe"

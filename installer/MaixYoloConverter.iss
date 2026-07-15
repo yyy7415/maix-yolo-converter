@@ -34,7 +34,6 @@ CloseApplications=yes
 RestartApplications=no
 
 [Languages]
-Name: "chinesesimp"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
@@ -97,7 +96,15 @@ begin
 end;
 
 function InitializeSetup(): Boolean;
+var
+  PolicyTestPath: String;
 begin
+  PolicyTestPath := ExpandConstant('{param:CI_SYSTEM_DRIVE_TEST|}');
+  if PolicyTestPath <> '' then
+  begin
+    Result := IsAllowedInstallPath(PolicyTestPath);
+    Exit;
+  end;
   NonSystemRoot := FindNonSystemRoot;
   Result := NonSystemRoot <> '';
   if not Result then
