@@ -1,5 +1,9 @@
 ﻿# MaixCAM / MaixCAM2 YOLO 模型转换桌面工具
 
+[![Windows CI](https://github.com/chushengzhink/maix-yolo-converter/actions/workflows/ci.yml/badge.svg)](https://github.com/chushengzhink/maix-yolo-converter/actions/workflows/ci.yml)
+[![Privacy scan](https://github.com/chushengzhink/maix-yolo-converter/actions/workflows/privacy-scan.yml/badge.svg)](https://github.com/chushengzhink/maix-yolo-converter/actions/workflows/privacy-scan.yml)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
+
 这是一个本地桌面“智能调用层”，用于把 `.onnx` / `.pt` YOLO 检测模型转换为 MaixCAM / MaixCAM2 可部署包。
 
 ## 功能
@@ -47,9 +51,18 @@
 
 1. 安装 [64 位 Python 3.11](https://www.python.org/downloads/release/python-3119/)，安装时建议勾选 `Add python.exe to PATH`。
 2. 安装 [Docker Desktop for Windows](https://docs.docker.com/desktop/setup/install/windows-install/) 并启用 [WSL2](https://learn.microsoft.com/windows/wsl/install/)。应用不会静默运行管理员安装器。
-3. 将项目或发行包放到非系统盘，运行 `MaixYoloConverter.exe`。启动器从 EXE 位置解析项目，不依赖开发者的 Conda 或盘符。
+3. 从 GitHub Releases 下载 `MaixYoloConverter-Setup-0.1.0.exe` 和同名 `.sha256`，校验后安装到非系统盘。安装器会阻止系统盘目标。
 4. 启动器优先复用依赖完整的 64 位 Python 3.11/Conda 环境；仅在现有环境缺包时，经用户确认后创建 `<data_root>\envs\converter`。CUDA 环境可同时作为默认训练和 SAM2 Python。
 5. 在环境向导中选择设备并确认大文件下载。Docker 大文件仍在 C 盘时，向导会先要求迁移 Docker disk image。
+
+`v0.1.0` 安装包尚未使用可信 Authenticode 证书签名，Windows SmartScreen 可能显示警告。只从本仓库 Releases 下载，并执行：
+
+```powershell
+Get-FileHash .\MaixYoloConverter-Setup-0.1.0.exe -Algorithm SHA256
+Get-Content .\MaixYoloConverter-Setup-0.1.0.exe.sha256
+```
+
+两处哈希必须一致。安装包只包含轻量启动器、应用源码和默认配置，不包含 Python、模型、数据集或 Docker 镜像。Windows 安装临时文件、开始菜单快捷方式和卸载注册信息仍可能由系统写入用户配置区。
 
 固定兼容工具链：MaixCAM 使用 `sophgo/tpuc_dev:v3.2` 与 `tpu_mlir==1.28.1`；MaixCAM2 使用 Pulsar2 6.0，目标硬件为 `AX620E`。两者都支持官方离线包导入和 SHA-256 校验。
 
@@ -76,15 +89,20 @@ pip install "transformers>=4.45" "Pillow>=10" "huggingface-hub>=0.25" "keyring>=
 
 ## 启动
 
-```powershell
-.\MaixYoloConverter.exe
-```
-
-开发目录直接运行：
+安装包用户可从开始菜单启动。源码仓库不跟踪编译后的 EXE，可直接运行：
 
 ```powershell
 .\start_converter.ps1
 ```
+
+或者先构建约几十 KiB 的轻量启动器：
+
+```powershell
+.\build_launcher.ps1
+.\MaixYoloConverter.exe
+```
+
+卸载可通过 Windows“已安装的应用”执行，也可运行安装目录中的 `unins000.exe`。卸载器只删除程序文件，不删除用户选择的数据根、模型、训练集或历史成果。
 
 ## 配置
 
@@ -130,3 +148,19 @@ outputs/<model_name>_<device>_<timestamp>/
 ```powershell
 python -m pytest
 ```
+
+完整发布检查还包括：
+
+```powershell
+python -m compileall -q src tests
+python -m pip check
+.\scripts\privacy_scan.ps1
+```
+
+## 许可证与第三方组件
+
+本项目采用 [GNU AGPL-3.0](LICENSE)。直接集成的 Ultralytics 使用 AGPL-3.0 或其商业许可证；PySide6、PyTorch、Transformers、转换工具链和下载模型继续受各自上游许可约束。详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+仓库和轻量安装包不会重新分发预训练权重、用户数据集、Docker 镜像、tpu-mlir 或 Pulsar2。公开或商业分发训练模型前，请单独确认所使用权重、数据集和工具链的授权。
+
+安全问题请按 [SECURITY.md](SECURITY.md) 私下报告，不要在公开 Issue 中粘贴密钥、私人数据或未脱敏日志。

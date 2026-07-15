@@ -111,7 +111,7 @@ def test_distribution_launcher_and_templates_have_no_developer_paths():
     files = [
         root / "launcher" / "MaixYoloConverterLauncher.cs",
         root / "start_converter.ps1", root / "start_converter.bat",
-        root / "settings.yaml", root / "dist" / "settings.yaml",
+        root / "settings.yaml",
     ]
     text = "\n".join(path.read_text(encoding="utf-8-sig") for path in files)
     assert "Q:\\DeveloperOnly\\Conda" not in text

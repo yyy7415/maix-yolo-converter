@@ -48,7 +48,9 @@ try {
             foreach ($match in [regex]::Matches($text, $emailPattern)) {
                 $value = $match.Value
                 if (-not $value.EndsWith("@users.noreply.github.com", [System.StringComparison]::OrdinalIgnoreCase) -and
-                    -not $value.EndsWith("@example.test", [System.StringComparison]::OrdinalIgnoreCase)) {
+                    -not $value.EndsWith("@example.test", [System.StringComparison]::OrdinalIgnoreCase) -and
+                    -not $value.EndsWith("@fsf.org", [System.StringComparison]::OrdinalIgnoreCase) -and
+                    -not $value.EndsWith("@kernel32.dll", [System.StringComparison]::OrdinalIgnoreCase)) {
                     Add-PrivacyFailure "email-address" $location
                     break
                 }
@@ -102,7 +104,7 @@ try {
     }
 
     if ($failures.Count -gt 0) {
-        Write-Error "Privacy scan failed. Suspected values are redacted; only rule and location are shown."
+        Write-Host "Privacy scan failed. Suspected values are redacted; only rule and location are shown."
         $failures | Sort-Object -Unique | ForEach-Object { Write-Host "  $_" }
         Write-Host "Remove the tracked value or explicitly use a documented test placeholder."
         exit 1

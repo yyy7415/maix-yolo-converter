@@ -1,0 +1,90 @@
+name: Windows CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-package:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      QT_QPA_PLATFORM: offscreen
+      MAIX_DISABLE_ONBOARDING: "1"
+    steps:
+      - name: Check out complete history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: x64
+          cache: pip
+          cache-dependency-path: |
+            requirements-converter.lock
+            pyproject.toml
+
+      - name: Install locked runtime and test dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-converter.lock
+          python -m pip install -e ".[test,analysis,annotation]"
+
+      - name: Run privacy scan
+        shell: pwsh
+        run: ./scripts/privacy_scan.ps1
+
+      - name: Run full test suite
+        shell: pwsh
+        run: python -m pytest -q
+
+      - name: Compile Python sources
+        shell: pwsh
+        run: python -m compileall -q src tests
+
+      - name: Check installed dependencies
+        shell: pwsh
+        run: python -m pip check
+
+      - name: Locate Inno Setup 6
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          if (-not (Test-Path $iscc)) {
+            throw "Inno Setup 6 was not found after installation."
+          }
+          "ISCC_PATH=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Build lightweight installer
+        shell: pwsh
+        run: ./scripts/build_installer.ps1 -Version 0.1.0 -ArtifactsDir "$env:RUNNER_TEMP\installer"
+
+      - name: Smoke-test install and uninstall
+        shell: pwsh
+        run: ./scripts/test_installer.ps1 -SetupPath "$env:RUNNER_TEMP\installer\MaixYoloConverter-Setup-0.1.0.exe"
+
+      - name: Upload installer candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: MaixYoloConverter-Setup-0.1.0
+          path: |
+            ${{ runner.temp }}\installer\MaixYoloConverter-Setup-0.1.0.exe
+            ${{ runner.temp }}\installer\MaixYoloConverter-Setup-0.1.0.exe.sha256
+          if-no-files-found: error
+          retention-days: 14
