@@ -1,6 +1,8 @@
 __pycache__/
 *.py[cod]
 *.egg-info/
+build/
+*.whl
 .pytest_cache/
 .codex_artifacts/
 dist/
