@@ -13,7 +13,7 @@ from maix_yolo_converter.config import AppSettings, load_runtime_settings, load_
 from maix_yolo_converter.setup_models import EnvironmentSnapshot, PythonCandidate, ToolchainStatus
 from maix_yolo_converter.storage import ProjectStorageLayout
 from maix_yolo_converter.toolchain_setup import ToolchainManifestRegistry, ToolchainSetupService
-from maix_yolo_converter.python_environment import PythonEnvironmentService
+from maix_yolo_converter.python_environment import PythonEnvironmentService, _parse_py_launcher_paths
 
 
 def _snapshot(layout: ProjectStorageLayout, *, maixcam=False, maixcam2=False, docker_path="R:\\DockerData"):
@@ -120,8 +120,22 @@ def test_distribution_launcher_and_templates_have_no_developer_paths():
     assert "MAIX_YOLO_PYTHON" in text
     assert ".conda" in text and "environments.txt" in text
     assert "--diagnose-python" in text
-    assert "-3.11" in text
+    assert "-0p" in text
+    assert "Python 3.11 及以上" in text
     assert "envs\\converter" in text or '"envs", "converter"' in text
+
+
+def test_py_launcher_paths_include_all_installed_versions():
+    output = """
+ -V:3.14 *        C:\\Python314\\python.exe
+ -V:3.13          D:\\Tools\\Python 3.13\\python.exe
+ -V:3.10          E:\\Python310\\python.exe
+"""
+    assert _parse_py_launcher_paths(output) == [
+        Path("C:/Python314/python.exe"),
+        Path("D:/Tools/Python 3.13/python.exe"),
+        Path("E:/Python310/python.exe"),
+    ]
 
 
 def test_shipped_conversion_lock_matches_sidecar():

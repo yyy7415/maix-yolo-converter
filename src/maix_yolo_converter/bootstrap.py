@@ -13,6 +13,11 @@ from pathlib import Path
 
 
 REQUIRED_MODULES = ("PySide6", "onnx", "yaml", "jinja2", "pydantic", "ultralytics")
+MINIMUM_PYTHON_VERSION = (3, 11)
+
+
+def _is_supported_python(version: tuple[int, int], bits: int) -> bool:
+    return tuple(version[:2]) >= MINIMUM_PYTHON_VERSION and bits == 64
 
 
 def _venv_python(root: Path) -> Path:
@@ -43,7 +48,7 @@ try:
         result["cuda_devices"] = [torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())]
 except Exception as exc:
     result["torch_error"] = str(exc)
-result["basic_valid"] = sys.version_info[:2] == (3, 11) and result["bits"] == 64
+result["basic_valid"] = sys.version_info[:2] >= {MINIMUM_PYTHON_VERSION!r} and result["bits"] == 64
 result["runtime_ready"] = result["basic_valid"] and not missing
 print(json.dumps(result, ensure_ascii=False))
 """

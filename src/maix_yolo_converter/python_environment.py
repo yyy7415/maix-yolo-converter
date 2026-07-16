@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import hashlib
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -12,10 +13,10 @@ from typing import Callable, Iterable
 
 from .setup_models import PythonCandidate, SetupCancellationToken, SetupProgress
 from .storage import ProjectStorageLayout, runtime_environment
-from .bootstrap import REQUIRED_MODULES, inspect_runtime
+from .bootstrap import MINIMUM_PYTHON_VERSION, REQUIRED_MODULES, inspect_runtime
 
 
-PYTHON_INSTALL_GUIDE = "https://www.python.org/downloads/release/python-3119/"
+PYTHON_INSTALL_GUIDE = "https://www.python.org/downloads/windows/"
 
 
 def _python_executable_in_venv(root: Path) -> Path:
@@ -30,7 +31,7 @@ def inspect_python(path: str | Path, source: str = "manual", timeout: float = 8.
     valid = bool(info.get("basic_valid"))
     ready = bool(info.get("runtime_ready"))
     missing = tuple(str(item) for item in info.get("missing_modules") or ())
-    detail = "运行依赖完整" if ready else ("缺少：" + "、".join(missing) if valid else str(info.get("error") or "仅支持 64 位 Python 3.11"))
+    detail = "运行依赖完整" if ready else ("缺少：" + "、".join(missing) if valid else str(info.get("error") or "仅支持 64 位 Python 3.11 及以上版本"))
     return PythonCandidate(
         Path(str(info.get("python") or candidate)), source, str(info.get("version") or ""),
         int(info.get("bits") or 0), valid, detail, ready, missing,
@@ -39,17 +40,26 @@ def inspect_python(path: str | Path, source: str = "manual", timeout: float = 8.
     )
 
 
-def _command_python(command: list[str]) -> Path | None:
+def _parse_py_launcher_paths(output: str) -> list[Path]:
+    paths: list[Path] = []
+    for line in output.splitlines():
+        match = re.search(r"([A-Za-z]:\\.*?python(?:w)?\.exe)\s*$", line, re.IGNORECASE)
+        if match:
+            paths.append(Path(match.group(1)))
+    return paths
+
+
+def _py_launcher_paths(py_launcher: str) -> list[Path]:
     try:
         proc = subprocess.run(
-            command + ["-c", "import sys;print(sys.executable)"], capture_output=True,
-            text=True, encoding="utf-8", errors="replace", timeout=8,
+            [py_launcher, "-0p"], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=8,
         )
-        if proc.returncode == 0 and proc.stdout.strip():
-            return Path(proc.stdout.strip().splitlines()[-1])
+        if proc.returncode == 0:
+            return _parse_py_launcher_paths(proc.stdout)
     except (OSError, subprocess.SubprocessError):
         pass
-    return None
+    return []
 
 
 def discover_python_candidates(
@@ -74,9 +84,9 @@ def discover_python_candidates(
             except OSError:
                 pass
     py_launcher = shutil.which("py")
-    if py_launcher and (resolved := _command_python([py_launcher, "-3.11"])):
-        raw.append((resolved, "py -3.11"))
-    for name in ("python", "python3.11"):
+    if py_launcher:
+        raw.extend((path, "py launcher") for path in _py_launcher_paths(py_launcher))
+    for name in ("python", "python3", f"python{MINIMUM_PYTHON_VERSION[0]}.{MINIMUM_PYTHON_VERSION[1]}"):
         if found := shutil.which(name):
             raw.append((Path(found), "PATH"))
     conda = shutil.which("conda")

@@ -14,6 +14,49 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  python-version-compatibility:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python-version: "3.10"
+            expected: false
+          - python-version: "3.11"
+            expected: true
+          - python-version: "3.13"
+            expected: true
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          architecture: x64
+
+      - name: Verify Python and launcher version gates
+        shell: pwsh
+        run: |
+          $expected = [System.Convert]::ToBoolean("${{ matrix.expected }}")
+          $python = (Get-Command python.exe).Source
+          $env:PYTHONPATH = Join-Path $PWD "src"
+          $info = (& $python -c "import json,sys; from pathlib import Path; from maix_yolo_converter.bootstrap import inspect_runtime; print(json.dumps(inspect_runtime(Path(sys.executable))))" | Select-Object -Last 1 | ConvertFrom-Json)
+          if ([bool]$info.basic_valid -ne $expected) {
+            throw "Python probe returned basic_valid=$($info.basic_valid), expected $expected for ${{ matrix.python-version }}."
+          }
+
+          ./build_launcher.ps1
+          $env:MAIX_YOLO_PYTHON = $python
+          $diagnostic = Join-Path $env:RUNNER_TEMP "python-diagnostics-${{ matrix.python-version }}.json"
+          $process = Start-Process -FilePath ./MaixYoloConverter.exe -ArgumentList "--diagnose-python", $diagnostic -PassThru -Wait
+          $payload = Get-Content -LiteralPath $diagnostic -Raw | ConvertFrom-Json
+          $candidate = $payload.candidates | Where-Object source -eq "MAIX_YOLO_PYTHON" | Select-Object -First 1
+          if ($null -eq $candidate -or [bool]$candidate.basic_valid -ne $expected) {
+            throw "Launcher probe did not return the expected compatibility result for ${{ matrix.python-version }}."
+          }
+
   test-and-package:
     runs-on: windows-latest
     timeout-minutes: 60

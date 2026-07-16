@@ -111,7 +111,7 @@ class EnvironmentProbe:
         system_drive = _system_drive()
         issues: list[str] = []
         if python is None:
-            issues.append("缺少 64 位 Python 3.11")
+            issues.append("缺少 64 位 Python 3.11 及以上版本")
         if not conversion_ready:
             issues.append("转换环境依赖不完整")
         if not docker_installed:

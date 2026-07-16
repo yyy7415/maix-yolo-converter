@@ -158,7 +158,7 @@ class EnvironmentSetupDialog(QDialog):
         self.probe_summary.setPlaceholderText("正在检测 Python、Docker、WSL2、磁盘和已有工具链...")
         layout.addWidget(self.probe_summary, 1)
         actions = QHBoxLayout()
-        python_guide = QPushButton("Python 3.11 官方教程")
+        python_guide = QPushButton("Python 官方下载")
         python_guide.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(PYTHON_INSTALL_GUIDE)))
         docker_guide = QPushButton("Docker Desktop 官方教程")
         docker_guide.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(DOCKER_INSTALL_GUIDE)))
@@ -247,7 +247,7 @@ class EnvironmentSetupDialog(QDialog):
         python = snapshot.python
         lines = [
             f"Windows：{snapshot.windows_version}",
-            f"Python：{python.version + ' / ' + str(python.path) if python else '缺少 64 位 Python 3.11'}",
+            f"Python：{python.version + ' / ' + str(python.path) if python else '缺少 64 位 Python 3.11 及以上版本'}",
             f"转换环境：{'已就绪' if snapshot.conversion_environment_ready else '待处理'}  {snapshot.conversion_environment_path}",
             f"环境模式：{'复用现有兼容环境' if snapshot.conversion_environment_mode == 'adopted' else '项目独立环境'}",
             f"Docker Desktop：{'已运行 ' + snapshot.docker_version if snapshot.docker_running else ('未启动' if snapshot.docker_installed else '未安装')}",
@@ -274,7 +274,7 @@ class EnvironmentSetupDialog(QDialog):
         self._set_step(0)
 
     def _choose_python(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "选择 64 位 Python 3.11", "", "python.exe (python.exe);;所有文件 (*)")
+        path, _ = QFileDialog.getOpenFileName(self, "选择 64 位 Python 3.11 及以上版本", "", "python.exe (python.exe);;所有文件 (*)")
         if not path:
             return
         checked = inspect_python(path, "手动选择")
@@ -302,7 +302,7 @@ class EnvironmentSetupDialog(QDialog):
     def _prepare_python(self) -> None:
         base = self.snapshot.python.path if self.snapshot and self.snapshot.python else None
         if base is None:
-            QMessageBox.information(self, "需要 Python 3.11", "请先安装 64 位 Python 3.11，或选择 python.exe。")
+            QMessageBox.information(self, "需要 Python 3.11 及以上版本", "请先安装 64 位 Python 3.11 及以上版本，或选择 python.exe。")
             return
         self._set_step(2); self.log_text.clear(); self.action_label.setText("正在创建项目转换环境")
         worker = PythonSetupWorker(self.python_service, base)

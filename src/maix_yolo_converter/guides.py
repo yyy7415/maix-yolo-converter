@@ -110,13 +110,13 @@ BUILTIN_GUIDES = (
     ),
     GuideSpec(
         "environment_setup", "新电脑环境与设备工具链", "优先复用兼容环境，必要时再创建独立环境并准备所选设备工具链。", "快速入门",
-        ("Python 3.11", "Docker Desktop", "WSL2", "tpu-mlir", "Pulsar2", "离线工具链", "环境准备"),
+        ("Python 3.11 及以上", "Docker Desktop", "WSL2", "tpu-mlir", "Pulsar2", "离线工具链", "环境准备"),
         (
             GuideStep("home", "home_environment_setup", "先运行统一环境检测", "应用检测现有 Python/Conda、项目转换环境、Docker/WSL2、Docker 数据盘和已有兼容工具链。依赖完整的现有环境会直接复用。"),
             GuideStep("convert", "conversion_toolchain_gate", "先选设备，再准备对应工具链", "只选 MaixCAM 时不会下载 Pulsar2，只选 MaixCAM2 时不会下载 tpu-mlir；已有环境验证通过后直接复用。"),
             GuideStep("settings", "environment_setup_button", "随时修复或准备另一设备", "设置页可以重新检测、修复项目转换环境、导入官方离线包或准备另一设备。大文件下载必须由你确认后开始。"),
         ),
-        ("安装 Python 3.11", "检测 Docker/WSL2", "选择设备", "确认空间与下载", "命令级验证"),
+        ("安装 Python 3.11 及以上", "检测 Docker/WSL2", "选择设备", "确认空间与下载", "命令级验证"),
     ),
     GuideSpec(
         "annotation_basics", "采集图片与像素级标注", "从扫描图片到选择清晰种子、精调矩形框。", "数据标注",

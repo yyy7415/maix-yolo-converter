@@ -6,16 +6,32 @@ if (Test-Path -LiteralPath $launcher) {
     exit 0
 }
 
-$python = $null
+$candidates = @()
 if ($env:MAIX_YOLO_PYTHON -and (Test-Path -LiteralPath $env:MAIX_YOLO_PYTHON)) {
-    $python = $env:MAIX_YOLO_PYTHON
-} elseif (Get-Command py.exe -ErrorAction SilentlyContinue) {
-    $python = (& py.exe -3.11 -c "import sys; print(sys.executable)" 2>$null | Select-Object -Last 1)
-} elseif (Get-Command python.exe -ErrorAction SilentlyContinue) {
-    $python = (Get-Command python.exe).Source
+    $candidates += $env:MAIX_YOLO_PYTHON
+}
+if (Get-Command py.exe -ErrorAction SilentlyContinue) {
+    & py.exe -0p 2>$null | ForEach-Object {
+        if ($_ -match '([A-Za-z]:\\.*?python(?:w)?\.exe)\s*$') {
+            $candidates += $Matches[1]
+        }
+    }
+}
+if (Get-Command python.exe -ErrorAction SilentlyContinue) {
+    $candidates += (Get-Command python.exe).Source
+}
+
+$python = $null
+foreach ($candidate in ($candidates | Select-Object -Unique)) {
+    if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+    & $candidate -c "import struct,sys; raise SystemExit(0 if sys.version_info[:2] >= (3, 11) and struct.calcsize('P') * 8 == 64 else 1)" 2>$null
+    if ($LASTEXITCODE -eq 0) {
+        $python = $candidate
+        break
+    }
 }
 if (-not $python) {
-    throw "未找到 64 位 Python 3.11。请安装后重新运行，或设置 MAIX_YOLO_PYTHON。"
+    throw "未找到 64 位 Python 3.11 及以上版本。请安装后重新运行，或设置 MAIX_YOLO_PYTHON。"
 }
 $data = if ($env:MAIX_YOLO_DATA_ROOT) { $env:MAIX_YOLO_DATA_ROOT } else { Join-Path $root "maix_yolo_data" }
 $systemDrive = [Environment]::GetEnvironmentVariable("SystemDrive")

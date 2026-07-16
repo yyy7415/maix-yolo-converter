@@ -9,7 +9,7 @@ workflow.
   a warning. Verify the accompanying SHA-256 file before running it.
 - Installation to the Windows system drive is intentionally blocked. Choose
   a non-system fixed drive.
-- Install 64-bit Python 3.11 before first launch.
+- Install 64-bit Python 3.11 or newer before first launch.
 - Docker Desktop and WSL2 are required only for device conversion toolchains.
 - Python packages, model weights and Docker images are not bundled. The
   environment wizard explains and confirms each download.

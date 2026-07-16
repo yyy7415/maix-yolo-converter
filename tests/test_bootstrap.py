@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from maix_yolo_converter import bootstrap
 from maix_yolo_converter.config import AppSettings, _apply_bootstrap_runtime
 
@@ -14,6 +16,22 @@ def _runtime(path: Path, *, cuda: bool = True) -> dict[str, object]:
         "torch_version": "2.5.1+cu121", "cuda_available": cuda,
         "cuda_devices": ["NVIDIA GeForce RTX 4060 Laptop GPU"] if cuda else [],
     }
+
+
+@pytest.mark.parametrize(
+    ("version", "bits", "expected"),
+    [
+        ((3, 10), 64, False),
+        ((3, 11), 64, True),
+        ((3, 12), 64, True),
+        ((3, 13), 64, True),
+        ((3, 14), 64, True),
+        ((4, 0), 64, True),
+        ((3, 14), 32, False),
+    ],
+)
+def test_supported_python_version_boundary(version, bits, expected):
+    assert bootstrap._is_supported_python(version, bits) is expected
 
 
 def test_complete_existing_runtime_is_adopted_without_creating_venv(tmp_path: Path, monkeypatch):

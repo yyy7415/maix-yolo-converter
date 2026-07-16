@@ -84,7 +84,7 @@ class FeatureRegistry:
         FeatureEntry("history.incremental", "扩充或合并训练集", "从历史数据集继续标注，或合并另一个 YOLO data.yaml", ("扩充数据集", "合并训练集", "增量数据集", "incremental dataset"), PageId.HISTORY),
         FeatureEntry("training.start", "模型训练", "配置并启动 YOLO 训练", ("训练", "train", "epochs", "batch"), PageId.TRAINING, "train_data_edit"),
         FeatureEntry("settings.python", "Python 与 Conda", "选择任务使用的 Python 环境", ("python", "conda", "环境"), PageId.SETTINGS, "python_executable_edit"),
-        FeatureEntry("settings.setup", "环境准备向导", "检测新电脑环境并准备所选设备工具链", ("环境准备", "Python 3.11", "Docker Desktop", "WSL2", "tpu-mlir", "Pulsar2", "离线工具链"), PageId.SETTINGS, "environment_setup_button", "environment_setup"),
+        FeatureEntry("settings.setup", "环境准备向导", "检测新电脑环境并准备所选设备工具链", ("环境准备", "Python 3.11 及以上", "Docker Desktop", "WSL2", "tpu-mlir", "Pulsar2", "离线工具链"), PageId.SETTINGS, "environment_setup_button", "environment_setup"),
         FeatureEntry("settings.docker", "Docker 后端", "配置 MaixCAM 和 MaixCAM2 容器", ("docker", "native", "backend", "后端"), PageId.SETTINGS, "maixcam_backend_combo"),
         FeatureEntry("settings.cleanup", "清理项目缓存", "清理安全缓存、Docker 暂存并优化模型重复存储", ("清理缓存", "清理", "缓存", "空间", "cleanup", "storage"), PageId.SETTINGS, "cleanup_cache_btn"),
         FeatureEntry("settings.templates", "高级命令模板", "编辑导出、训练和转换命令", ("模板", "template", "命令"), PageId.SETTINGS, "advanced_toggle"),
