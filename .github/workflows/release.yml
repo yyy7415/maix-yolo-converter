@@ -7,20 +7,63 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing or new release tag, for example v0.1.0
+        description: Existing or new release tag, for example v0.1.1
         required: true
-        default: v0.1.0
+        default: v0.1.1
 
 permissions:
   contents: write
 
+env:
+  QT_QPA_PLATFORM: offscreen
+  MAIX_DISABLE_ONBOARDING: "1"
+
 jobs:
-  validate-build-release:
+  compatibility:
+    name: Python ${{ matrix.python-version }}
     runs-on: windows-latest
-    timeout-minutes: 75
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - name: Check out release source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python ${{ matrix.python-version }} x64
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          architecture: x64
+          cache: pip
+          cache-dependency-path: |
+            requirements-converter.lock
+            pyproject.toml
+
+      - name: Install locked runtime and test dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-converter.lock
+          python -m pip install -e ".[test,analysis,annotation]"
+
+      - name: Validate source and dependencies
+        shell: pwsh
+        run: |
+          ./scripts/privacy_scan.ps1
+          python -m pytest -q
+          python -m compileall -q src tests
+          python -m pip check
+
+  validate-build-release:
+    name: Build v0.1.1 prerelease
+    needs: compatibility
+    runs-on: windows-latest
+    timeout-minutes: 45
     env:
-      QT_QPA_PLATFORM: offscreen
-      MAIX_DISABLE_ONBOARDING: "1"
       RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -45,30 +88,20 @@ jobs:
           }
           "RELEASE_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Set up Python 3.11
+      - name: Set up packaging Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           architecture: x64
           cache: pip
-          cache-dependency-path: |
-            requirements-converter.lock
-            pyproject.toml
+          cache-dependency-path: requirements-converter.lock
 
-      - name: Install locked runtime and test dependencies
+      - name: Install launcher diagnostic runtime
         shell: pwsh
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements-converter.lock
-          python -m pip install -e ".[test,analysis,annotation]"
-
-      - name: Validate source and dependencies
-        shell: pwsh
-        run: |
-          ./scripts/privacy_scan.ps1
-          python -m pytest -q
-          python -m compileall -q src tests
-          python -m pip check
+          python -m pip install --no-deps -e .
 
       - name: Locate Inno Setup 6
         shell: pwsh

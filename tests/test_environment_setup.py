@@ -120,7 +120,8 @@ def test_distribution_launcher_and_templates_have_no_developer_paths():
     assert "MAIX_YOLO_PYTHON" in text
     assert ".conda" in text and "environments.txt" in text
     assert "--diagnose-python" in text
-    assert "-3.11" in text
+    assert "-0p" in text and '"-3 -c' in text
+    assert "PythonCore\\3.11" not in text
     assert "envs\\converter" in text or '"envs", "converter"' in text
 
 

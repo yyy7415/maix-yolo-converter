@@ -18,7 +18,10 @@ def test_public_release_metadata_and_license_are_consistent():
     package = (ROOT / "src" / "maix_yolo_converter" / "__init__.py").read_text(encoding="utf-8")
     project_version = re.search(r'(?m)^version\s*=\s*"([^"]+)"', pyproject).group(1)
     package_version = re.search(r'__version__\s*=\s*"([^"]+)"', package).group(1)
-    assert project_version == package_version == "0.1.0"
+    assert project_version == package_version == "0.1.1"
+    assert 'requires-python = ">=3.10"' in pyproject
+    assert '"PySide6>=6.11.1"' in pyproject
+    assert '"onnx>=1.22.0"' in pyproject
     assert 'license = { file = "LICENSE" }' in pyproject
     license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
     assert "GNU AFFERO GENERAL PUBLIC LICENSE" in license_text
@@ -34,7 +37,7 @@ def test_release_stage_is_small_and_contains_no_models_or_data(tmp_path: Path):
         [
             "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
             "-File", str(ROOT / "scripts" / "build_release.ps1"),
-            "-Version", "0.1.0", "-ReleaseRoot", str(release_root),
+            "-Version", "0.1.1", "-ReleaseRoot", str(release_root),
         ],
         cwd=ROOT,
         capture_output=True,
@@ -46,7 +49,7 @@ def test_release_stage_is_small_and_contains_no_models_or_data(tmp_path: Path):
     assert result.returncode == 0, result.stdout + result.stderr
     stage = release_root / "stage"
     manifest = json.loads((stage / "release-manifest.json").read_text(encoding="utf-8-sig"))
-    assert manifest["version"] == "0.1.0"
+    assert manifest["version"] == "0.1.1"
     assert manifest["includes_python"] is False
     assert manifest["includes_models"] is False
     assert manifest["includes_toolchains"] is False
@@ -70,8 +73,13 @@ def test_installer_enforces_non_system_drive_and_release_workflow_is_guarded():
     workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
     triggers = workflow["on"] if "on" in workflow else workflow[True]
     assert "push" in triggers and "workflow_dispatch" in triggers
-    job = workflow["jobs"]["validate-build-release"]
-    commands = "\n".join(step.get("run", "") for step in job["steps"])
+    jobs = workflow["jobs"]
+    assert jobs["compatibility"]["strategy"]["matrix"]["python-version"] == ["3.10", "3.11", "3.12", "3.13"]
+    commands = "\n".join(
+        step.get("run", "")
+        for job in jobs.values()
+        for step in job["steps"]
+    )
     assert "privacy_scan.ps1" in commands
     assert "python -m pytest" in commands
     assert "test_installer.ps1" in commands
@@ -81,9 +89,14 @@ def test_installer_enforces_non_system_drive_and_release_workflow_is_guarded():
 def test_windows_ci_runs_full_validation_and_installer_smoke():
     workflow_path = ROOT / ".github" / "workflows" / "ci.yml"
     workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
-    job = workflow["jobs"]["test-and-package"]
-    assert job["runs-on"] == "windows-latest"
-    commands = "\n".join(step.get("run", "") for step in job["steps"])
+    jobs = workflow["jobs"]
+    assert jobs["compatibility"]["strategy"]["matrix"]["python-version"] == ["3.10", "3.11", "3.12", "3.13"]
+    assert jobs["package"]["needs"] == "compatibility"
+    commands = "\n".join(
+        step.get("run", "")
+        for job in jobs.values()
+        for step in job["steps"]
+    )
     for required in (
         "requirements-converter.lock", "python -m pytest", "compileall",
         "pip check", "privacy_scan.ps1", "build_installer.ps1", "test_installer.ps1",

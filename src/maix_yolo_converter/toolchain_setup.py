@@ -27,6 +27,7 @@ from .setup_models import (
     ToolchainStatus,
 )
 from .storage import ProjectStorageLayout
+from .python_compat import PYTHON_REQUIREMENT_LABEL
 
 
 class ToolchainManifestRegistry:
@@ -84,7 +85,7 @@ class ToolchainSetupService:
         if not devices:
             blockers.append("请选择 MaixCAM、MaixCAM2 或两者")
         if snapshot.python is None:
-            blockers.append("请先安装或选择 64 位 Python 3.11")
+            blockers.append(f"请先安装或选择 {PYTHON_REQUIREMENT_LABEL}")
         if not snapshot.conversion_environment_ready:
             blockers.append("请先创建或修复项目转换环境")
         if not snapshot.docker_installed:

@@ -12,7 +12,9 @@ namespace MaixYoloConverterLauncher
 {
     internal static class Program
     {
-        private const string PythonGuide = "https://www.python.org/downloads/release/python-3119/";
+        private const string PythonGuide = "https://www.python.org/downloads/windows/";
+        private const string PythonRequirement = "64 位 Python 3.10+";
+        private const int MinPythonMinor = 10;
         private static readonly string[] RequiredModules = { "PySide6", "onnx", "yaml", "jinja2", "pydantic", "ultralytics" };
 
         private sealed class PythonCandidate
@@ -109,7 +111,7 @@ namespace MaixYoloConverterLauncher
             if (basic != null)
             {
                 DialogResult answer = MessageBox.Show(
-                    "检测到可用的 64 位 Python 3.11：\n" + basic.Path + "\n\n缺少运行模块："
+                    "检测到可用的 " + PythonRequirement + "：\n" + basic.Path + "\n\n缺少运行模块："
                     + (String.IsNullOrWhiteSpace(basic.MissingModules) ? "未知" : basic.MissingModules)
                     + "\n\n点击“是”使用它创建项目独立环境；点击“否”选择其他 python.exe；点击“取消”退出。",
                     "现有 Python 环境依赖不完整", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Information);
@@ -119,8 +121,8 @@ namespace MaixYoloConverterLauncher
             }
 
             DialogResult missing = MessageBox.Show(
-                "没有发现 64 位 Python 3.11。\n\n点击“是”选择已有 python.exe；点击“否”打开 Python 官方教程。",
-                "需要 Python 3.11", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Information);
+                "没有发现 " + PythonRequirement + "。\n\n点击“是”选择已有 python.exe；点击“否”打开 Python 官方教程。",
+                "需要 Python 3.10+", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Information);
             if (missing == DialogResult.No)
             {
                 Process.Start(new ProcessStartInfo(PythonGuide) { UseShellExecute = true });
@@ -133,13 +135,13 @@ namespace MaixYoloConverterLauncher
         {
             using (var picker = new OpenFileDialog())
             {
-                picker.Title = "选择 64 位 Python 3.11 的 python.exe";
+                picker.Title = "选择 " + PythonRequirement + " 的 python.exe";
                 picker.Filter = "python.exe|python.exe|所有文件|*.*";
                 if (picker.ShowDialog() != DialogResult.OK) return null;
                 PythonCandidate candidate = InspectPython(picker.FileName, "用户手动选择");
                 if (!candidate.BasicValid)
                 {
-                    MessageBox.Show("所选文件不是可用的 64 位 Python 3.11。\n" + candidate.Error,
+                    MessageBox.Show("所选文件不是可用的 " + PythonRequirement + "。\n" + candidate.Error,
                         "Python 不兼容", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return null;
                 }
@@ -196,7 +198,8 @@ namespace MaixYoloConverterLauncher
             AddCandidate(raw, Path.Combine(dataRoot, "envs", "converter", "Scripts", "python.exe"), "项目转换环境");
             foreach (string value in ReadCondaEnvironmentRegistry()) AddCandidate(raw, value, "Conda environments.txt");
             foreach (string value in FindPathCondaPythons()) AddCandidate(raw, value, "PATH Conda");
-            AddCandidate(raw, ResolveCommand("py.exe", "-3.11 -c \"import sys;print(sys.executable)\""), "py -3.11");
+            foreach (string value in ReadPyLauncherPythons()) AddCandidate(raw, value, "py -0p");
+            AddCandidate(raw, ResolveCommand("py.exe", "-3 -c \"import sys;print(sys.executable)\""), "py -3");
             string pathPython = ResolveCommand("where.exe", "python.exe");
             if (!String.IsNullOrWhiteSpace(pathPython))
                 foreach (string value in pathPython.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)) AddCandidate(raw, value, "PATH");
@@ -256,22 +259,43 @@ namespace MaixYoloConverterLauncher
             foreach (RegistryView view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
             {
                 RegistryKey root = null;
-                RegistryKey install = null;
+                RegistryKey pythonCore = null;
                 try
                 {
                     root = RegistryKey.OpenBaseKey(hive, view);
-                    install = root.OpenSubKey(@"Software\Python\PythonCore\3.11\InstallPath");
-                    if (install == null) continue;
-                    string executable = install.GetValue("ExecutablePath") as string;
-                    if (!String.IsNullOrWhiteSpace(executable)) yield return executable;
-                    string directory = install.GetValue(null) as string;
-                    if (!String.IsNullOrWhiteSpace(directory)) yield return Path.Combine(directory, "python.exe");
+                    pythonCore = root.OpenSubKey(@"Software\Python\PythonCore");
+                    if (pythonCore == null) continue;
+                    foreach (string versionName in pythonCore.GetSubKeyNames())
+                    {
+                        Version version;
+                        if (!Version.TryParse(versionName, out version) || version.Major != 3 || version.Minor < MinPythonMinor)
+                            continue;
+                        using (RegistryKey install = pythonCore.OpenSubKey(versionName + @"\InstallPath"))
+                        {
+                            if (install == null) continue;
+                            string executable = install.GetValue("ExecutablePath") as string;
+                            if (!String.IsNullOrWhiteSpace(executable)) yield return executable;
+                            string directory = install.GetValue(null) as string;
+                            if (!String.IsNullOrWhiteSpace(directory)) yield return Path.Combine(directory, "python.exe");
+                        }
+                    }
                 }
                 finally
                 {
-                    if (install != null) install.Dispose();
+                    if (pythonCore != null) pythonCore.Dispose();
                     if (root != null) root.Dispose();
                 }
+            }
+        }
+
+        private static IEnumerable<string> ReadPyLauncherPythons()
+        {
+            string output = ResolveCommand("py.exe", "-0p");
+            if (String.IsNullOrWhiteSpace(output)) yield break;
+            foreach (string raw in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                Match match = Regex.Match(raw.Trim(), @"((?:[A-Za-z]:\\|\\\\).*?python(?:w)?\.exe)\s*$", RegexOptions.IgnoreCase);
+                if (match.Success) yield return match.Groups[1].Value;
             }
         }
 
@@ -304,7 +328,11 @@ namespace MaixYoloConverterLauncher
                     Int32.TryParse(values[2], out result.Bits);
                     result.MissingModules = values[3]; result.TorchVersion = values[4];
                     result.CudaAvailable = values[5] == "1"; result.CudaDevices = values[6];
-                    result.BasicValid = result.Version.StartsWith("3.11.") && result.Bits == 64;
+                    Version version;
+                    result.BasicValid = Version.TryParse(result.Version, out version)
+                        && version.Major == 3 && version.Minor >= MinPythonMinor && result.Bits == 64;
+                    if (!result.BasicValid)
+                        result.Error = "仅支持 " + PythonRequirement;
                     result.RuntimeReady = result.BasicValid && String.IsNullOrWhiteSpace(result.MissingModules);
                     return result;
                 }

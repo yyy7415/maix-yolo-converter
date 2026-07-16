@@ -11,7 +11,13 @@ from pathlib import Path
 from .annotation.capabilities import AnnotationCapabilityProbe
 from .config import AppSettings, Device
 from .env_utils import docker_container, list_docker_containers
-from .python_environment import PythonEnvironmentService, discover_python_candidates, inspect_python
+from .python_environment import (
+    PythonEnvironmentService,
+    discover_python_candidates,
+    inspect_python,
+    select_best_python_candidate,
+)
+from .python_compat import PYTHON_REQUIREMENT_LABEL
 from .setup_models import EnvironmentSnapshot, PythonCandidate, ToolchainStatus
 from .storage import ProjectStorageLayout
 
@@ -91,14 +97,14 @@ class EnvironmentProbe:
         selected_path = self.settings.conversion_python_executable or sys.executable
         selected_source = str(self.settings.setup_state.get("runtime", {}).get("conversion_python_source") or "当前 GUI")
         selected_python = inspect_python(selected_path, selected_source)
-        if selected_python.valid:
+        if selected_python.runtime_ready:
             python = selected_python
         else:
             candidates = discover_python_candidates(
                 self.layout,
                 self.settings.conversion_python_executable or self.settings.python_executable,
             )
-            python = next((item for item in candidates if item.valid), None)
+            python = select_best_python_candidate((selected_python, *candidates))
         conversion_ready = bool(python and python.runtime_ready)
         environment_mode = str(self.settings.setup_state.get("runtime", {}).get("conversion_environment_mode") or "managed")
         docker_installed = bool(shutil.which("docker"))
@@ -111,7 +117,7 @@ class EnvironmentProbe:
         system_drive = _system_drive()
         issues: list[str] = []
         if python is None:
-            issues.append("缺少 64 位 Python 3.11")
+            issues.append(f"缺少 {PYTHON_REQUIREMENT_LABEL}")
         if not conversion_ready:
             issues.append("转换环境依赖不完整")
         if not docker_installed:

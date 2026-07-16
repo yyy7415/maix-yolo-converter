@@ -23,7 +23,7 @@
 
 ## 新手指引
 
-- 首次启动先检测 64 位 Python 3.11、Docker Desktop、WSL2、磁盘位置和已有工具链，再显示五步任务引导。
+- 首次启动先检测 64 位 Python 3.10+、Docker Desktop、WSL2、磁盘位置和已有工具链，再显示五步任务引导。
 - 用户必须明确选择 MaixCAM、MaixCAM2 或两者；应用只准备所选设备，下载前显示预计大小并再次确认。
 - 已验证的 Python 环境、镜像和容器直接复用，不重新安装或下载。
 - 按 `F1` 或点击顶部“使用指南”可以重新打开教程中心。
@@ -49,17 +49,17 @@
 
 ## 面向新电脑安装
 
-1. 安装 [64 位 Python 3.11](https://www.python.org/downloads/release/python-3119/)，安装时建议勾选 `Add python.exe to PATH`。
+1. 安装 [64 位 Python 3.10 或更高版本](https://www.python.org/downloads/windows/)，安装时建议勾选 `Add python.exe to PATH`。本版 CI 完整验证 Python 3.10–3.13。
 2. 安装 [Docker Desktop for Windows](https://docs.docker.com/desktop/setup/install/windows-install/) 并启用 [WSL2](https://learn.microsoft.com/windows/wsl/install/)。应用不会静默运行管理员安装器。
-3. 从 GitHub Releases 下载 `MaixYoloConverter-Setup-0.1.0.exe` 和同名 `.sha256`，校验后安装到非系统盘。安装器会阻止系统盘目标。
-4. 启动器优先复用依赖完整的 64 位 Python 3.11/Conda 环境；仅在现有环境缺包时，经用户确认后创建 `<data_root>\envs\converter`。CUDA 环境可同时作为默认训练和 SAM2 Python。
+3. 从 GitHub Releases 下载 `MaixYoloConverter-Setup-0.1.1.exe` 和同名 `.sha256`，校验后安装到非系统盘。安装器会阻止系统盘目标。
+4. 启动器优先复用依赖完整的 64 位 Python 3.10+ 或 Conda 环境；仅在现有环境缺包时，经用户确认后创建 `<data_root>\envs\converter`。CUDA 环境可同时作为默认训练和 SAM2 Python。
 5. 在环境向导中选择设备并确认大文件下载。Docker 大文件仍在 C 盘时，向导会先要求迁移 Docker disk image。
 
-`v0.1.0` 安装包尚未使用可信 Authenticode 证书签名，Windows SmartScreen 可能显示警告。只从本仓库 Releases 下载，并执行：
+`v0.1.1` 安装包尚未使用可信 Authenticode 证书签名，Windows SmartScreen 可能显示警告。只从本仓库 Releases 下载，并执行：
 
 ```powershell
-Get-FileHash .\MaixYoloConverter-Setup-0.1.0.exe -Algorithm SHA256
-Get-Content .\MaixYoloConverter-Setup-0.1.0.exe.sha256
+Get-FileHash .\MaixYoloConverter-Setup-0.1.1.exe -Algorithm SHA256
+Get-Content .\MaixYoloConverter-Setup-0.1.1.exe.sha256
 ```
 
 两处哈希必须一致。安装包只包含轻量启动器、应用源码和默认配置，不包含 Python、模型、数据集或 Docker 镜像。Windows 安装临时文件、开始菜单快捷方式和卸载注册信息仍可能由系统写入用户配置区。
@@ -71,13 +71,13 @@ Get-Content .\MaixYoloConverter-Setup-0.1.0.exe.sha256
 开发者可手动安装基础依赖：
 
 ```powershell
-py -3.11 -m pip install -r requirements.txt
+py -3 -m pip install -r requirements.txt
 ```
 
-自动标注首次使用还需要安装可选依赖（建议在已有 CUDA Torch 的 `py311_env` 中执行，避免替换当前 GPU 版 Torch）：
+自动标注首次使用还需要安装可选依赖（建议在已有 CUDA Torch 的独立 Conda 环境中执行，避免替换当前 GPU 版 Torch）：
 
 ```powershell
-conda activate py311_env
+conda activate maix-yolo
 pip install "transformers>=4.45" "Pillow>=10" "huggingface-hub>=0.25" "keyring>=25" "ctranslate2>=4,<5" "sentencepiece>=0.2,<0.3"
 ```
 

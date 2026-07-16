@@ -13,23 +13,30 @@ concurrency:
   group: windows-ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  APP_VERSION: 0.1.1
+  QT_QPA_PLATFORM: offscreen
+  MAIX_DISABLE_ONBOARDING: "1"
+
 jobs:
-  test-and-package:
+  compatibility:
+    name: Python ${{ matrix.python-version }}
     runs-on: windows-latest
     timeout-minutes: 60
-    env:
-      QT_QPA_PLATFORM: offscreen
-      MAIX_DISABLE_ONBOARDING: "1"
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
     steps:
       - name: Check out complete history
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Set up Python 3.11
+      - name: Set up Python ${{ matrix.python-version }} x64
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python-version }}
           architecture: x64
           cache: pip
           cache-dependency-path: |
@@ -59,6 +66,30 @@ jobs:
         shell: pwsh
         run: python -m pip check
 
+  package:
+    name: Package installer
+    needs: compatibility
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out release source
+        uses: actions/checkout@v4
+
+      - name: Set up packaging Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: x64
+          cache: pip
+          cache-dependency-path: requirements-converter.lock
+
+      - name: Install launcher diagnostic runtime
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-converter.lock
+          python -m pip install --no-deps -e .
+
       - name: Locate Inno Setup 6
         shell: pwsh
         run: |
@@ -73,18 +104,18 @@ jobs:
 
       - name: Build lightweight installer
         shell: pwsh
-        run: ./scripts/build_installer.ps1 -Version 0.1.0 -ArtifactsDir "$env:RUNNER_TEMP\installer"
+        run: ./scripts/build_installer.ps1 -Version $env:APP_VERSION -ArtifactsDir "$env:RUNNER_TEMP\installer"
 
       - name: Smoke-test install and uninstall
         shell: pwsh
-        run: ./scripts/test_installer.ps1 -SetupPath "$env:RUNNER_TEMP\installer\MaixYoloConverter-Setup-0.1.0.exe"
+        run: ./scripts/test_installer.ps1 -SetupPath "$env:RUNNER_TEMP\installer\MaixYoloConverter-Setup-$env:APP_VERSION.exe"
 
       - name: Upload installer candidate
         uses: actions/upload-artifact@v4
         with:
-          name: MaixYoloConverter-Setup-0.1.0
+          name: MaixYoloConverter-Setup-${{ env.APP_VERSION }}
           path: |
-            ${{ runner.temp }}\installer\MaixYoloConverter-Setup-0.1.0.exe
-            ${{ runner.temp }}\installer\MaixYoloConverter-Setup-0.1.0.exe.sha256
+            ${{ runner.temp }}\installer\MaixYoloConverter-Setup-${{ env.APP_VERSION }}.exe
+            ${{ runner.temp }}\installer\MaixYoloConverter-Setup-${{ env.APP_VERSION }}.exe.sha256
           if-no-files-found: error
           retention-days: 14

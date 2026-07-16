@@ -7,15 +7,17 @@ import shutil
 import struct
 import subprocess
 import sys
+import re
 from pathlib import Path
 from typing import Callable, Iterable
 
 from .setup_models import PythonCandidate, SetupCancellationToken, SetupProgress
 from .storage import ProjectStorageLayout, runtime_environment
 from .bootstrap import REQUIRED_MODULES, inspect_runtime
+from .python_compat import PYTHON_REQUIREMENT_LABEL
 
 
-PYTHON_INSTALL_GUIDE = "https://www.python.org/downloads/release/python-3119/"
+PYTHON_INSTALL_GUIDE = "https://www.python.org/downloads/windows/"
 
 
 def _python_executable_in_venv(root: Path) -> Path:
@@ -30,7 +32,7 @@ def inspect_python(path: str | Path, source: str = "manual", timeout: float = 8.
     valid = bool(info.get("basic_valid"))
     ready = bool(info.get("runtime_ready"))
     missing = tuple(str(item) for item in info.get("missing_modules") or ())
-    detail = "运行依赖完整" if ready else ("缺少：" + "、".join(missing) if valid else str(info.get("error") or "仅支持 64 位 Python 3.11"))
+    detail = "运行依赖完整" if ready else ("缺少：" + "、".join(missing) if valid else str(info.get("error") or f"仅支持 {PYTHON_REQUIREMENT_LABEL}"))
     return PythonCandidate(
         Path(str(info.get("python") or candidate)), source, str(info.get("version") or ""),
         int(info.get("bits") or 0), valid, detail, ready, missing,
@@ -50,6 +52,74 @@ def _command_python(command: list[str]) -> Path | None:
     except (OSError, subprocess.SubprocessError):
         pass
     return None
+
+
+def parse_py_launcher_paths(output: str) -> list[Path]:
+    paths: list[Path] = []
+    for line in output.splitlines():
+        match = re.search(r"(?i)((?:[A-Z]:[\\/]|\\\\).*?python(?:w)?\.exe)\s*$", line.strip())
+        if match:
+            paths.append(Path(match.group(1)))
+    return paths
+
+
+def _py_launcher_paths(py_launcher: str) -> list[Path]:
+    try:
+        proc = subprocess.run(
+            [py_launcher, "-0p"], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=8,
+        )
+        if proc.returncode == 0:
+            return parse_py_launcher_paths(proc.stdout)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return []
+
+
+def _registered_python_paths() -> list[Path]:
+    if os.name != "nt":
+        return []
+    try:
+        import winreg
+    except ImportError:
+        return []
+    paths: list[Path] = []
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+            try:
+                root = winreg.OpenKey(hive, r"Software\Python\PythonCore", 0, winreg.KEY_READ | view)
+            except OSError:
+                continue
+            with root:
+                index = 0
+                while True:
+                    try:
+                        version = winreg.EnumKey(root, index)
+                    except OSError:
+                        break
+                    index += 1
+                    try:
+                        major, minor = (int(item) for item in version.split(".")[:2])
+                    except (ValueError, TypeError):
+                        continue
+                    if major != 3 or minor < 10:
+                        continue
+                    try:
+                        install = winreg.OpenKey(root, version + r"\InstallPath")
+                    except OSError:
+                        continue
+                    with install:
+                        try:
+                            executable, _ = winreg.QueryValueEx(install, "ExecutablePath")
+                        except OSError:
+                            try:
+                                directory, _ = winreg.QueryValueEx(install, None)
+                                executable = str(Path(str(directory)) / "python.exe")
+                            except OSError:
+                                continue
+                    if executable:
+                        paths.append(Path(str(executable)))
+    return paths
 
 
 def discover_python_candidates(
@@ -74,9 +144,12 @@ def discover_python_candidates(
             except OSError:
                 pass
     py_launcher = shutil.which("py")
-    if py_launcher and (resolved := _command_python([py_launcher, "-3.11"])):
-        raw.append((resolved, "py -3.11"))
-    for name in ("python", "python3.11"):
+    if py_launcher:
+        raw.extend((path, "py -0p") for path in _py_launcher_paths(py_launcher))
+        if resolved := _command_python([py_launcher, "-3"]):
+            raw.append((resolved, "py -3"))
+    raw.extend((path, "Windows Python 注册表") for path in _registered_python_paths())
+    for name in ("python", "python3"):
         if found := shutil.which(name):
             raw.append((Path(found), "PATH"))
     conda = shutil.which("conda")
@@ -102,6 +175,13 @@ def discover_python_candidates(
         if inspected.path.is_file() or source in {"已保存路径", "MAIX_YOLO_PYTHON", "项目转换环境"}:
             results.append(inspected)
     return results
+
+
+def select_best_python_candidate(candidates: Iterable[PythonCandidate]) -> PythonCandidate | None:
+    items = list(candidates)
+    return next((item for item in items if item.runtime_ready), None) or next(
+        (item for item in items if item.valid), None
+    )
 
 
 class PythonEnvironmentService:
