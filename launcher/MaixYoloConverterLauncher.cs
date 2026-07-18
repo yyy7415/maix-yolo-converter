@@ -15,7 +15,10 @@ namespace MaixYoloConverterLauncher
         private const string PythonGuide = "https://www.python.org/downloads/windows/";
         private const string PythonRequirement = "64 位 Python 3.10+";
         private const int MinPythonMinor = 10;
-        private static readonly string[] RequiredModules = { "PySide6", "onnx", "yaml", "jinja2", "pydantic", "ultralytics" };
+        private static readonly string[] RequiredModules = {
+            "PySide6", "PySide6.QtCharts", "onnx", "numpy", "yaml", "jinja2", "pydantic",
+            "torch", "torchvision", "ultralytics", "dill", "PIL", "cv2"
+        };
 
         private sealed class PythonCandidate
         {
@@ -307,7 +310,8 @@ namespace MaixYoloConverterLauncher
             string code =
                 "import importlib.util,struct,sys\n" +
                 "mods=(" + modules + ",)\n" +
-                "missing=[m for m in mods if importlib.util.find_spec(m) is None]\n" +
+                "def ok(m):\n try:\n  return importlib.util.find_spec(m) is not None\n except Exception:\n  return False\n" +
+                "missing=[m for m in mods if not ok(m)]\n" +
                 "tv=''\nca=False\ndev=[]\n" +
                 "try:\n import torch\n tv=str(torch.__version__)\n ca=bool(torch.cuda.is_available())\n dev=[torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())] if ca else []\nexcept Exception:\n pass\n" +
                 "print('\\x1f'.join((sys.executable,'.'.join(map(str,sys.version_info[:3])),str(struct.calcsize('P')*8),','.join(missing),tv,'1' if ca else '0',';'.join(dev))))";

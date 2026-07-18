@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Callable, Literal
 
 from .annotation.capabilities import AnnotationCapabilitySnapshot
+from .runtime_modules import PythonModuleSnapshot
 from .config import Device
 
 
@@ -38,6 +39,9 @@ class ToolchainStatus:
     container: str = ""
     image: str = ""
     detail: str = ""
+    compatibility: str = ""
+    validated_at: str = ""
+    fingerprint: str = ""
 
 
 @dataclass(frozen=True)
@@ -58,6 +62,10 @@ class EnvironmentSnapshot:
     toolchains: dict[Device, ToolchainStatus] = field(default_factory=dict)
     annotation_capabilities: AnnotationCapabilitySnapshot | None = None
     issues: tuple[str, ...] = ()
+    gui_python_path: Path = Path()
+    training_python_path: Path = Path()
+    runtime_modules: PythonModuleSnapshot | None = None
+    stage_status: dict[str, str] = field(default_factory=dict)
 
     def toolchain_ready(self, device: Device) -> bool:
         status = self.toolchains.get(device)

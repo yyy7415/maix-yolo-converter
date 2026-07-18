@@ -342,6 +342,9 @@ def test_pt_export_applies_official_nodes_after_onnx_parse(tmp_path: Path, monke
     monkeypatch.setattr(workflow, "check_toolchain_commands", lambda: {
         "model_transform.py": "tool", "run_calibration.py": "tool", "model_deploy.py": "tool", "pulsar2": "MISSING",
     })
+    monkeypatch.setattr(workflow, "probe_python_modules", lambda *_args, **_kwargs: type(
+        "ReadyModules", (), {"missing": lambda self, _group: ()}
+    )())
     monkeypatch.setattr(
         workflow,
         "find_newest_file",

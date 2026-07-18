@@ -6,6 +6,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from .annotation.capabilities import AnnotationCapabilityProbe
@@ -20,6 +21,8 @@ from .python_environment import (
 from .python_compat import PYTHON_REQUIREMENT_LABEL
 from .setup_models import EnvironmentSnapshot, PythonCandidate, ToolchainStatus
 from .storage import ProjectStorageLayout
+from .toolchain_validation import validate_toolchain_container
+from .runtime_modules import MODULE_GROUPS, probe_python_modules
 
 
 def _run(command: list[str], timeout: float = 12.0) -> tuple[int, str]:
@@ -78,16 +81,6 @@ def _on_system_drive(path: str | Path, system_drive: str) -> bool:
     return bool(drive and drive == system_drive.upper())
 
 
-def _fast_container_check(device: Device, container: str) -> tuple[bool, str]:
-    command = (
-        "command -v model_transform.py >/dev/null && command -v run_calibration.py >/dev/null && command -v model_deploy.py >/dev/null"
-        if device == "MaixCAM"
-        else "test -x /opt/pulsar2/pulsar2"
-    )
-    code, output = _run(["docker", "exec", container, "sh", "-lc", command], timeout=5)
-    return code == 0, output
-
-
 class EnvironmentProbe:
     def __init__(self, layout: ProjectStorageLayout, settings: AppSettings) -> None:
         self.layout = layout
@@ -106,6 +99,7 @@ class EnvironmentProbe:
             )
             python = select_best_python_candidate((selected_python, *candidates))
         conversion_ready = bool(python and python.runtime_ready)
+        module_snapshot = probe_python_modules(python.path, MODULE_GROUPS) if python is not None else None
         environment_mode = str(self.settings.setup_state.get("runtime", {}).get("conversion_environment_mode") or "managed")
         docker_installed = bool(shutil.which("docker"))
         docker_code, docker_version = _run(["docker", "version", "--format", "{{.Server.Version}}"])
@@ -135,6 +129,20 @@ class EnvironmentProbe:
             "MaixCAM": self._toolchain_status("MaixCAM", containers),
             "MaixCAM2": self._toolchain_status("MaixCAM2", containers),
         }
+        training_path = Path(self.settings.python_executable) if self.settings.python_executable else Path()
+        training_modules = (
+            probe_python_modules(training_path, ("training", "annotation", "analysis"))
+            if training_path.is_file() else None
+        )
+        stage_status = {
+            "PT 解析": "可用" if module_snapshot and module_snapshot.ready("pt") else "缺少 Python 模块",
+            "ONNX 解析/导出": "可用" if module_snapshot and module_snapshot.ready("onnx") else "缺少 Python 模块",
+            "训练": "可用" if training_modules and training_modules.ready("training") else "缺少训练环境或模块",
+            "训练分析": "可用" if training_modules and training_modules.ready("analysis") else "缺少分析模块",
+            "自动标注": "可用" if training_modules and training_modules.ready("annotation") else "缺少自动标注模块",
+            "MaixCAM 转换": "可用" if toolchains["MaixCAM"].ready else "缺少设备工具链",
+            "MaixCAM2 转换": "可用" if toolchains["MaixCAM2"].ready else "缺少设备工具链",
+        }
         annotation_python = self.settings.python_executable or (
             str(python.path) if python is not None and python.cuda_available else ""
         )
@@ -158,7 +166,7 @@ class EnvironmentProbe:
             system_drive=system_drive,
             python=python,
             conversion_environment_ready=conversion_ready,
-            conversion_environment_path=Path(selected_path),
+            conversion_environment_path=python.path if python is not None else Path(selected_path),
             docker_installed=docker_installed,
             docker_running=docker_running,
             docker_version=docker_version if docker_running else "",
@@ -170,32 +178,52 @@ class EnvironmentProbe:
             toolchains=toolchains,
             annotation_capabilities=annotation_capabilities,
             issues=tuple(issues),
+            gui_python_path=Path(sys.executable),
+            training_python_path=training_path,
+            runtime_modules=module_snapshot,
+            stage_status=stage_status,
         )
 
     def _toolchain_status(self, device: Device, containers) -> ToolchainStatus:
         configured = self.settings.toolchain_containers.get(device, "")
         legacy = self.settings.maixcam_docker_container if device == "MaixCAM" else self.settings.maixcam2_docker_container
         names = tuple(dict.fromkeys(name for name in (configured, legacy) if name))
+        configured_failure: ToolchainStatus | None = None
         for name in names:
             container = docker_container(name, containers)
             if container is None:
                 continue
-            ready, detail = _fast_container_check(device, name)
-            if ready:
-                version = "tpu_mlir 1.28.1" if device == "MaixCAM" else "Pulsar2 6.0 / AX620E"
-                return ToolchainStatus(device, True, "docker", version, name, container.image, "已验证并可复用")
-            return ToolchainStatus(device, False, "docker", container=name, image=container.image, detail=detail or "容器存在，但工具验证失败")
-        # Upgrades and portable installs may encounter compatible containers created by older versions.
+            validation = validate_toolchain_container(
+                device, name, container.image,
+                runner=lambda command, timeout: _run(command, timeout),
+            )
+            if validation.ready:
+                return ToolchainStatus(
+                    device, True, "docker", validation.detected_version, name, container.image,
+                    validation.detail, validation.compatibility, time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                    validation.fingerprint,
+                )
+            configured_failure = ToolchainStatus(
+                device, False, "docker", container=name, image=container.image,
+                detail=validation.detail or "容器存在，但工具验证失败",
+            )
+        # Container names and image tags are not compatibility contracts. Probe
+        # every running container and adopt the first one that exposes the
+        # required device capabilities.
         for container in containers:
-            identity = f"{container.name} {container.image}".casefold()
-            hints = ("tpu", "mlir", "sophgo", "maix") if device == "MaixCAM" else ("pulsar", "axera", "ax620")
-            if not any(hint in identity for hint in hints):
+            if not container.running or container.name in names:
                 continue
-            ready, _detail = _fast_container_check(device, container.name)
-            if ready:
-                version = "tpu_mlir 1.28.1" if device == "MaixCAM" else "Pulsar2 6.0 / AX620E"
-                return ToolchainStatus(device, True, "docker", version, container.name, container.image, "发现兼容现有容器，可直接采用")
-        return ToolchainStatus(device, False, detail="未找到兼容工具链")
+            validation = validate_toolchain_container(
+                device, container.name, container.image,
+                runner=lambda command, timeout: _run(command, timeout),
+            )
+            if validation.ready:
+                return ToolchainStatus(
+                    device, True, "docker", validation.detected_version, container.name, container.image,
+                    "发现兼容现有容器；" + validation.detail, validation.compatibility,
+                    time.strftime("%Y-%m-%dT%H:%M:%S%z"), validation.fingerprint,
+                )
+        return configured_failure or ToolchainStatus(device, False, detail="未找到兼容工具链")
 
 
 def environment_ready_for(snapshot: EnvironmentSnapshot, devices: tuple[Device, ...]) -> bool:

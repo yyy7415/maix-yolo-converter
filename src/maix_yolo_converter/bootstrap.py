@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 from .python_compat import MIN_PYTHON_VERSION
+from .runtime_modules import CONVERSION_GROUPS, requirements_for_groups
 from .dependency_resolution import (
     DependencyResolutionRequest,
     build_binary_install_command,
@@ -20,7 +21,7 @@ from .dependency_resolution import (
 )
 
 
-REQUIRED_MODULES = ("PySide6", "onnx", "yaml", "jinja2", "pydantic", "ultralytics")
+REQUIRED_MODULES = tuple(item.import_name for item in requirements_for_groups(CONVERSION_GROUPS))
 
 
 def _venv_python(root: Path) -> Path:
@@ -33,7 +34,12 @@ def inspect_runtime(python: Path) -> dict[str, object]:
     code = f"""
 import importlib.util, json, struct, sys
 mods = {REQUIRED_MODULES!r}
-missing = [name for name in mods if importlib.util.find_spec(name) is None]
+def available(name):
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ModuleNotFoundError, ValueError):
+        return False
+missing = [name for name in mods if not available(name)]
 result = {{
     "python": sys.executable,
     "version": ".".join(map(str, sys.version_info[:3])),

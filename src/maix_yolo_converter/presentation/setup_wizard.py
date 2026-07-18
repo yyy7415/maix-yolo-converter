@@ -247,7 +247,9 @@ class EnvironmentSetupDialog(QDialog):
         python = snapshot.python
         lines = [
             f"Windows：{snapshot.windows_version}",
-            f"Python：{python.version + ' / ' + str(python.path) if python else '缺少 64 位 Python 3.10+'}",
+            f"GUI 当前 Python：{snapshot.gui_python_path}",
+            f"PT/ONNX 转换 Python：{python.version + ' / ' + str(python.path) if python else '缺少 64 位 Python 3.10+'}",
+            f"训练/SAM2 Python：{snapshot.training_python_path if snapshot.training_python_path.is_file() else '未配置'}",
             f"转换环境：{'已就绪' if snapshot.conversion_environment_ready else '待处理'}  {snapshot.conversion_environment_path}",
             f"环境模式：{'复用现有兼容环境' if snapshot.conversion_environment_mode == 'adopted' else '项目独立环境'}",
             f"Docker Desktop：{'已运行 ' + snapshot.docker_version if snapshot.docker_running else ('未启动' if snapshot.docker_installed else '未安装')}",
@@ -258,6 +260,13 @@ class EnvironmentSetupDialog(QDialog):
         for device in ("MaixCAM", "MaixCAM2"):
             status = snapshot.toolchains[device]
             lines.append(f"{device}：{'已就绪' if status.ready else '待准备'} {status.container} {status.version} {status.detail}".strip())
+        lines.extend(("", "分阶段能力：", *(f"- {name}：{state}" for name, state in snapshot.stage_status.items())))
+        if snapshot.runtime_modules is not None:
+            lines.append("")
+            lines.append("转换 Python 模块：")
+            for group, items in snapshot.runtime_modules.groups.items():
+                missing = [item.requirement.import_name for item in items if not item.available]
+                lines.append(f"- {group}：{'可用' if not missing else '缺少 ' + '、'.join(missing)}")
         annotation = snapshot.annotation_capabilities
         if annotation is not None:
             lines.extend((
@@ -332,9 +341,9 @@ class EnvironmentSetupDialog(QDialog):
     def _selection_changed(self, _state: int = 0) -> None:
         commands: list[str] = []
         if self.maixcam_check.isChecked():
-            commands.extend(("docker pull sophgo/tpuc_dev:v3.2", "docker load -i tpuc_dev_v3.2.tar"))
+            commands.extend(("# 自动准备已测试版本", "docker pull sophgo/tpuc_dev:v3.2", "docker load -i tpuc_dev_v3.2.tar"))
         if self.maixcam2_check.isChecked():
-            commands.append("docker load -i ax_pulsar2_6.0.tar.gz")
+            commands.extend(("# 自动准备已测试版本", "docker load -i ax_pulsar2_6.0.tar.gz"))
         self.command_text.setPlainText("\n".join(commands))
         if self.snapshot is not None:
             self._build_plan()
@@ -383,7 +392,12 @@ class EnvironmentSetupDialog(QDialog):
         save_settings(self.settings, self.settings_path)
         lines = ["Python 转换环境：" + str(self.layout.converter_env)]
         for device, status in result.statuses.items():
-            lines.append(f"{device}：{status.version}\n  容器：{status.container}\n  镜像：{status.image}\n  挂载：{self.registry.get(device).mount_target}")
+            mode = "已测试版本" if status.compatibility == "tested" else "已验证复用兼容版本"
+            lines.append(
+                f"{device}：{status.version}（{mode}）\n"
+                f"  容器：{status.container}\n  镜像：{status.image}\n"
+                f"  挂载：{self.registry.get(device).mount_target}\n  验证：{status.validated_at}"
+            )
         lines.append(f"安装清单 SHA-256：{self.registry.manifest_hash}")
         lines.append(f"日志：{result.log_path}")
         self.result_title.setText("环境已就绪")

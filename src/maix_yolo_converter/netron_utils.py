@@ -58,7 +58,6 @@ def build_netron_launch_plan(model_path: str | Path, python_executable: str, net
     raise RuntimeError(
         f"当前 Python 未安装 netron：{python_executable}。可执行：{python_executable} -m pip install --only-binary=:all: --prefer-binary netron"
     )
-    raise RuntimeError(f"当前 Python 未安装 netron：{python_executable}。可执行：{python_executable} -m pip install netron")
 
 
 def launch_netron(

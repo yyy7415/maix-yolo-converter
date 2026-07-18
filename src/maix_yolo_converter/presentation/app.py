@@ -52,6 +52,8 @@ from ..guides import GUIDE_CONTENT_VERSION, GuideProgress, GuideRegistry
 from ..netron_utils import build_netron_launch_plan, launch_netron
 from ..onnx_utils import NodeInfo, OnnxInfo, filter_nodes, infer_input_hw
 from ..pt_utils import PtInfo
+from ..pt_inspection import PtInspectionService
+from ..runtime_modules import MODULE_GROUPS, probe_python_modules
 from ..recommender import RecommendationResult, recommend_outputs
 from ..pretrained_models import PretrainedModelManager
 from ..storage import ProjectStorageLayout, StoragePolicy, StoragePolicyError, configure_runtime_environment, storage_usage_summary
@@ -79,6 +81,7 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         project_root = Path(os.environ.get("MAIX_YOLO_PROJECT_ROOT") or Path.cwd()).resolve()
+        self.project_root = project_root
         configure_runtime_environment(ProjectStorageLayout.from_project(project_root))
         self.settings, self.settings_path = load_runtime_settings(project_root)
         self.storage_layout = configure_runtime_environment(
@@ -2579,8 +2582,13 @@ class MainWindow(QMainWindow):
         docker_tools = check_docker_toolchains(self.maixcam_container_edit.text().strip() or self.settings.maixcam_docker_container, self.maixcam2_container_edit.text().strip() or self.settings.maixcam2_docker_container)
         maixcam_backend = choose_backend(self.maixcam_backend_combo.currentText(), "MaixCAM", self.maixcam_container_edit.text().strip() or self.settings.maixcam_docker_container, self.maixcam2_container_edit.text().strip() or self.settings.maixcam2_docker_container)
         maixcam2_backend = choose_backend(self.maixcam2_backend_combo.currentText(), "MaixCAM2", self.maixcam_container_edit.text().strip() or self.settings.maixcam_docker_container, self.maixcam2_container_edit.text().strip() or self.settings.maixcam2_docker_container)
-        lines = ["Python 环境:"] + [f"  {k}: {v}" for k, v in result.items()]
-        lines += ["", "说明:", "  MISSING 只表示 Windows PATH 找不到，不代表 Docker 容器不可用。"]
+        lines = ["当前所选训练/SAM2 Python:"] + [f"  {k}: {v}" for k, v in result.items()]
+        conversion = probe_python_modules(self.settings.conversion_python_executable, MODULE_GROUPS)
+        lines += ["", f"PT/ONNX 转换 Python: {conversion.executable} {conversion.version}", "模块能力:"]
+        for group, items in conversion.groups.items():
+            missing = [item.requirement.import_name for item in items if not item.available]
+            lines.append(f"  {group}: {'OK' if not missing else 'MISSING ' + ', '.join(missing)}")
+        lines += ["", "说明:", "  Python 模块 MISSING 表示当前所选 Python 无法导入该模块；与 Windows PATH 或 Docker 无关。"]
         lines += ["", "Windows PATH 工具链:"] + [f"  {k}: {v}" for k, v in tools.items()]
         lines += ["", "Docker 工具链:"] + [f"  {k}: {v}" for k, v in docker_tools.items()]
         lines += ["", "推荐后端:", f"  MaixCAM: {maixcam_backend}", f"  MaixCAM2: {maixcam2_backend}"]
@@ -3290,8 +3298,16 @@ class MainWindow(QMainWindow):
         self.log_text.appendPlainText(f"\n[解析开始] {path}\n")
         self._switch_workspace_page(0)
         self._set_parse_busy(True)
+        pt_service = None
+        if path.suffix.lower() == ".pt":
+            conversion_python = self.settings.conversion_python_executable
+            if not conversion_python:
+                self._set_parse_busy(False)
+                self._parse_failed("尚未配置 PT/ONNX 转换 Python。请打开环境准备并修复项目转换环境。")
+                return
+            pt_service = PtInspectionService(conversion_python, self.project_root)
         self.parse_thread = QThread(self)
-        self.parse_worker = ParseWorker(path)
+        self.parse_worker = ParseWorker(path, pt_service)
         self.parse_worker.moveToThread(self.parse_thread)
         self.parse_thread.started.connect(self.parse_worker.run)
         self.parse_worker.finished.connect(self._parse_finished)
@@ -3316,6 +3332,15 @@ class MainWindow(QMainWindow):
         self._append_log(f"\n[解析失败] {message}\n")
         self._show_toast("解析失败，详情见任务日志")
         self._switch_workspace_page(5)
+        if "修复项目转换环境" in message:
+            box = QMessageBox(self)
+            box.setWindowTitle("PT 解析环境不完整")
+            box.setText(message)
+            repair = box.addButton("打开环境准备", QMessageBox.ButtonRole.AcceptRole)
+            box.addButton(QMessageBox.StandardButton.Close)
+            box.exec()
+            if box.clickedButton() is repair:
+                self._open_environment_setup()
 
     def _apply_onnx_info(self, info: OnnxInfo) -> None:
         self.current_onnx_info = info; self.current_pt_info = None

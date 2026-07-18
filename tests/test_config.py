@@ -13,14 +13,14 @@ templates:
   maixcam2: old-maixcam2
 """, encoding="utf-8")
     settings = load_settings(path)
-    assert settings.settings_version == 17
+    assert settings.settings_version == 18
     assert settings.output_mode == "model_workspace"
     assert settings.workspace_directory_name == "maix_yolo_workspace"
     assert settings.theme_mode == "night"
     assert settings.templates.maixcam == DEFAULT_MAIXCAM_TEMPLATE
     assert settings.templates.maixcam2 == DEFAULT_MAIXCAM2_TEMPLATE
     saved = path.read_text(encoding="utf-8")
-    assert "settings_version: 17" in saved
+    assert "settings_version: 18" in saved
     assert settings.data_root == str((tmp_path / "maix_yolo_data").resolve())
     assert settings.output_dir == str((tmp_path / "maix_yolo_data" / "outputs").resolve())
     assert "theme_mode: night" in saved
@@ -42,7 +42,7 @@ def test_settings_v5_adds_training_defaults(tmp_path: Path):
     path = tmp_path / "settings.yaml"
     path.write_text("settings_version: 3\ntemplates: {}\n", encoding="utf-8")
     settings = load_settings(path)
-    assert settings.settings_version == 17
+    assert settings.settings_version == 18
     assert settings.annotation_box_threshold == 0.35
     assert settings.annotation_grounding_model == "IDEA-Research/grounding-dino-tiny"
     assert settings.theme_mode == "night"

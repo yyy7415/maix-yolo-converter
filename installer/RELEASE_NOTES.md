@@ -1,7 +1,11 @@
-# Maix YOLO Converter v0.1.2
+# Maix YOLO Converter v0.1.3
 
 This is the first public prerelease of the MaixCAM / MaixCAM2 YOLO desktop
 workflow.
+
+This update validates all task-specific Python modules, loads PT metadata in
+the configured conversion Python, includes dill checkpoint compatibility, and
+reuses newer MaixCAM/MaixCAM2 toolchains after capability verification.
 
 ## Before installing
 

@@ -25,6 +25,7 @@ from .runner import CommandRunner
 from .templates import quote_path, render_template
 from .storage import ProjectStorageLayout, StoragePolicy
 from .workspace_manager import WorkspaceManager
+from .runtime_modules import probe_python_modules
 
 LogCallback = Callable[[str], None]
 
@@ -143,7 +144,7 @@ def build_variables(
         "mud_path": quote_path(mud_path),
         "device": request.device,
         "conda_env": settings.conda_env,
-        "python_executable": quote_path(settings.python_executable),
+        "python_executable": quote_path(settings.conversion_python_executable or settings.python_executable),
         "mean": settings.default_mean,
         "scale": settings.default_scale,
         "test_image": quote_path(request.test_image or settings.default_test_image),
@@ -238,6 +239,16 @@ def preflight_conversion(request: ConversionRequest, settings: AppSettings, auto
     errors: list[str] = []
     notices: list[str] = []
     warnings: list[str] = []
+    if request.input_model.suffix.lower() == ".pt":
+        conversion_python = settings.conversion_python_executable or settings.python_executable
+        module_snapshot = probe_python_modules(conversion_python, ("pt",))
+        missing_modules = module_snapshot.missing("pt")
+        if missing_modules:
+            names = "、".join(item.import_name for item in missing_modules)
+            errors.append(
+                f"PT 转换 Python 依赖不完整：缺少 {names}；"
+                f"实际 Python：{module_snapshot.executable or conversion_python}"
+            )
     if request.device == "MaixCAM":
         if not request.calib_dir:
             errors.append("MaixCAM INT8 转换必须选择校准图片目录")

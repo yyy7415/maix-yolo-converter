@@ -1,5 +1,5 @@
 # Path-free distribution defaults. Runtime settings are written to <data_root>/config/settings.yaml.
-settings_version: 17
+settings_version: 18
 data_root: maix_yolo_data
 theme_mode: night
 python_executable: ''
@@ -8,6 +8,7 @@ environment_setup_completed: false
 preferred_device: ''
 prepared_devices: []
 toolchain_versions: {}
+toolchain_validations: {}
 toolchain_containers:
   MaixCAM: maix-yolo-maixcam-v3-2
   MaixCAM2: maix-yolo-maixcam2-v6-0

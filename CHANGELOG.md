@@ -2,6 +2,14 @@
 
 All notable changes are documented in this file.
 
+## [0.1.3] - 2026-07-18
+
+### Fixed
+
+- Parse PT metadata in the configured conversion Python and detect dill plus all task-specific modules before loading.
+- Distinguish GUI, conversion, training, analysis and annotation Python capabilities in environment diagnostics.
+- Reuse newer tpu-mlir and Pulsar2 containers after real version and command-capability verification instead of requiring fixed container names.
+
 ## [0.1.2] - 2026-07-18
 
 ### Fixed
@@ -32,6 +40,7 @@ All notable changes are documented in this file.
 - Project-scoped storage, cache cleanup and privacy scanning.
 - Lightweight Windows installer and reproducible GitHub release workflow.
 
+[0.1.3]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.1.3
 [0.1.2]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.1.2
 [0.1.1]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.1.1
 [0.1.0]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.1.0

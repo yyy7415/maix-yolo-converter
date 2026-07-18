@@ -27,7 +27,7 @@ def test_v15_settings_migrate_tutorial_state_to_v16(tmp_path: Path):
     path = tmp_path / "settings.yaml"
     path.write_text("settings_version: 15\ntheme_mode: day\n", encoding="utf-8")
     settings = load_settings(path)
-    assert settings.settings_version == 17
+    assert settings.settings_version == 18
     assert not settings.onboarding_completed
     assert settings.guide_progress == {}
     assert settings.guide_content_version == GUIDE_CONTENT_VERSION

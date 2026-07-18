@@ -5,7 +5,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Signal
 
 from ..onnx_utils import parse_onnx
-from ..pt_utils import parse_pt
+from ..pt_inspection import PtInspectionService
 from ..training import TrainingRequest, TrainingService
 from ..workflow import ConversionRequest, ConverterService
 from ..pretrained_models import PretrainedModelManager
@@ -17,9 +17,10 @@ class ParseWorker(QObject):
     finished = Signal(str, object)
     failed = Signal(str)
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, pt_service: PtInspectionService | None = None) -> None:
         super().__init__()
         self.path = path
+        self.pt_service = pt_service
 
     def run(self) -> None:
         try:
@@ -27,7 +28,9 @@ class ParseWorker(QObject):
             if suffix == ".onnx":
                 self.finished.emit("onnx", parse_onnx(self.path))
             elif suffix == ".pt":
-                self.finished.emit("pt", parse_pt(self.path))
+                if self.pt_service is None:
+                    raise RuntimeError("PT 解析服务未配置，无法确认实际使用的 Python 环境")
+                self.finished.emit("pt", self.pt_service.inspect(self.path))
             else:
                 raise ValueError("仅支持 .onnx / .pt")
         except Exception as exc:

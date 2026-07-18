@@ -30,17 +30,42 @@ def _snapshot(layout: ProjectStorageLayout, *, maixcam=False, maixcam2=False, do
     )
 
 
-def test_v16_to_v17_adds_portable_setup_fields(tmp_path: Path, monkeypatch):
+def test_v16_to_v18_adds_portable_setup_fields(tmp_path: Path, monkeypatch):
     monkeypatch.delenv("MAIX_YOLO_DATA_ROOT", raising=False)
     path = tmp_path / "settings.yaml"
     path.write_text("settings_version: 16\npython_executable: Z:\\missing\\python.exe\ndata_root: maix_yolo_data\n", encoding="utf-8")
     settings = load_settings(path)
-    assert settings.settings_version == 17
+    assert settings.settings_version == 18
     assert settings.python_executable == ""
     assert settings.conversion_python_executable == ""
     assert settings.environment_setup_completed is False
     assert settings.toolchain_containers["MaixCAM"]
     assert settings.toolchain_containers["MaixCAM2"]
+    assert settings.toolchain_validations == {}
+
+
+def test_v17_to_v18_adds_toolchain_validation_records(tmp_path: Path):
+    path = tmp_path / "settings.yaml"
+    path.write_text("settings_version: 17\ntoolchain_versions:\n  MaixCAM: custom\n", encoding="utf-8")
+    settings = load_settings(path)
+    assert settings.settings_version == 18
+    assert settings.toolchain_versions["MaixCAM"] == "custom"
+    assert settings.toolchain_validations == {}
+
+
+def test_v17_to_v18_preserves_custom_conversion_templates(tmp_path: Path):
+    path = tmp_path / "settings.yaml"
+    path.write_text(
+        "settings_version: 17\n"
+        "templates:\n"
+        "  pt_export_ultralytics: custom-export {input_model}\n"
+        "  maixcam_docker: custom-converter {docker_onnx_path}\n",
+        encoding="utf-8",
+    )
+    settings = load_settings(path)
+    assert settings.settings_version == 18
+    assert settings.templates.pt_export_ultralytics == "custom-export {input_model}"
+    assert settings.templates.maixcam_docker == "custom-converter {docker_onnx_path}"
 
 
 def test_runtime_settings_move_under_selected_data_root(tmp_path: Path, monkeypatch):
@@ -54,7 +79,7 @@ def test_runtime_settings_move_under_selected_data_root(tmp_path: Path, monkeypa
     settings, path = load_runtime_settings(project)
     assert path == data_root / "config" / "settings.yaml"
     assert path.is_file()
-    assert settings.settings_version == 17
+    assert settings.settings_version == 18
     assert settings.theme_mode == "day"
 
 

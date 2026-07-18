@@ -207,7 +207,11 @@ def test_gpu_index_must_exist(tmp_path: Path):
 
 
 def test_training_repair_commands_use_selected_python_pip():
-    assert training_repair_args("install_ultralytics") == ["-m", "pip", "install", "--upgrade", "ultralytics"]
+    ultra_args = training_repair_args("install_ultralytics")
+    assert "--only-binary=:all:" in ultra_args
+    assert "ultralytics>=8.3.169" in ultra_args
+    assert "dill>=0.3.8" in ultra_args
     cuda_args = training_repair_args("install_cuda_torch")
     assert "torch" in cuda_args
+    assert "--only-binary=:all:" in cuda_args
     assert "https://download.pytorch.org/whl/cu121" in cuda_args

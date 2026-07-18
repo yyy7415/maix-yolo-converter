@@ -28,6 +28,7 @@ from .setup_models import (
 )
 from .storage import ProjectStorageLayout
 from .python_compat import PYTHON_REQUIREMENT_LABEL
+from .toolchain_validation import validate_toolchain_container
 
 
 class ToolchainManifestRegistry:
@@ -107,7 +108,7 @@ class ToolchainSetupService:
             else:
                 action = "pull" if device == "MaixCAM" else "download"
                 item = SetupPlanItem(
-                    device, action, f"准备 {manifest.version}（固定兼容版本）",
+                    device, action, f"准备已测试版本 {manifest.version}（已有更高兼容版本可验证复用）",
                     manifest.download_bytes, manifest.expanded_bytes, manifest.container_name,
                 )
                 total_download += manifest.download_bytes
@@ -135,20 +136,29 @@ class ToolchainSetupService:
         return tuple(statuses)
 
     def validate_container(self, device: Device, container: str, image: str = "") -> ToolchainStatus:
-        manifest = self.registry.get(device)
-        commands = manifest.validation_commands
-        for command in commands:
-            proc = self._run_capture(["docker", "exec", container, "bash", "-lc", command], timeout=30)
-            if proc[0] != 0:
-                return ToolchainStatus(device, False, "docker", container=container, image=image, detail=proc[1])
-        version = manifest.version + (" / AX620E" if device == "MaixCAM2" else "")
-        return ToolchainStatus(device, True, "docker", version, container, image, "命令级验证通过")
+        result = validate_toolchain_container(
+            device, container, image,
+            runner=lambda command, timeout: self._run_capture(command, timeout=timeout),
+        )
+        return ToolchainStatus(
+            device, result.ready, "docker", result.detected_version, container, image,
+            result.detail, result.compatibility,
+            time.strftime("%Y-%m-%dT%H:%M:%S%z") if result.ready else "", result.fingerprint,
+        )
 
     def adopt_container(self, device: Device, container: str) -> ToolchainStatus:
         status = self.validate_container(device, container)
         if not status.ready:
             raise RuntimeError(f"容器 {container} 不具备 {device} 所需工具：{status.detail}")
         self.settings.toolchain_containers[device] = container
+        self.settings.toolchain_versions[device] = status.version
+        validations = dict(self.settings.toolchain_validations)
+        validations[device] = {
+            "container": container, "version": status.version,
+            "compatibility": status.compatibility, "validated_at": status.validated_at,
+            "fingerprint": status.fingerprint,
+        }
+        self.settings.toolchain_validations = validations
         if device == "MaixCAM":
             self.settings.maixcam_docker_container = container
             self.settings.maixcam_backend = "docker"

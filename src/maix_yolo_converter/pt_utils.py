@@ -23,6 +23,28 @@ class PtInfo:
     def labels_text(self) -> str:
         return ", ".join(self.names)
 
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "path": str(self.path), "names": list(self.names), "nc": self.nc,
+            "stride": list(self.stride), "task": self.task, "yolo_type": self.yolo_type,
+            "inference_reason": self.inference_reason, "raw_keys": list(self.raw_keys),
+            "summary": dict(self.summary),
+        }
+
+    @classmethod
+    def from_dict(cls, value: dict[str, Any]) -> "PtInfo":
+        return cls(
+            path=Path(str(value.get("path") or "")),
+            names=[str(item) for item in value.get("names") or ()],
+            nc=int(value["nc"]) if value.get("nc") is not None else None,
+            stride=[float(item) for item in value.get("stride") or ()],
+            task=str(value.get("task") or ""),
+            yolo_type=value.get("yolo_type"),
+            inference_reason=str(value.get("inference_reason") or ""),
+            raw_keys=[str(item) for item in value.get("raw_keys") or ()],
+            summary={str(key): str(item) for key, item in dict(value.get("summary") or {}).items()},
+        )
+
 
 def _normalize_names(value: Any) -> list[str]:
     if value is None:

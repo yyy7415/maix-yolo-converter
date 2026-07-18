@@ -16,7 +16,7 @@ Backend = Literal["auto", "native", "docker"]
 ThemeMode = Literal["night", "day"]
 SUPPORTED_YOLO_TYPES: list[YoloType] = ["yolov5", "yolov8", "yolo11", "yolo26"]
 ULTRALYTICS_YOLO_TYPES: set[YoloType] = {"yolov8", "yolo11", "yolo26"}
-CURRENT_SETTINGS_VERSION = 17
+CURRENT_SETTINGS_VERSION = 18
 OLD_DEFAULT_CLIP_MODEL = "openai/clip-vit-base-patch32"
 DEFAULT_CLIP_MODEL = "laion/CLIP-ViT-B-32-laion2B-s34B-b79K"
 
@@ -140,6 +140,7 @@ class AppSettings(BaseModel):
     preferred_device: str = ""
     prepared_devices: list[Device] = Field(default_factory=list)
     toolchain_versions: dict[str, str] = Field(default_factory=dict)
+    toolchain_validations: dict[str, dict[str, Any]] = Field(default_factory=dict)
     toolchain_containers: dict[str, str] = Field(default_factory=lambda: {
         "MaixCAM": "maix-yolo-maixcam-v3-2",
         "MaixCAM2": "maix-yolo-maixcam2-v6-0",
@@ -218,7 +219,10 @@ def default_settings_path(base_dir: Path | None = None) -> Path:
 def _migrate_settings_data(data: dict[str, Any], project_root: Path | None = None) -> tuple[dict[str, Any], bool]:
     version = int(data.get("settings_version") or 1)
     changed = False
-    if version < CURRENT_SETTINGS_VERSION:
+    # Legacy defaults predate project-scoped storage (v15). Newer migrations
+    # must not replay these assignments because users may have customized
+    # command templates in v15-v17.
+    if version < 15:
         templates = dict(data.get("templates") or {})
         templates["maixcam"] = DEFAULT_MAIXCAM_TEMPLATE
         templates["maixcam2"] = DEFAULT_MAIXCAM2_TEMPLATE
@@ -316,6 +320,10 @@ def _migrate_settings_data(data: dict[str, Any], project_root: Path | None = Non
         })
         data.setdefault("toolchain_manifest_hash", "")
         data.setdefault("setup_state", {})
+        data["settings_version"] = CURRENT_SETTINGS_VERSION
+        changed = True
+    if version < 18:
+        data.setdefault("toolchain_validations", {})
         data["settings_version"] = CURRENT_SETTINGS_VERSION
         changed = True
     return data, changed

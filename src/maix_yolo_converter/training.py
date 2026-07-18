@@ -12,6 +12,7 @@ from .templates import quote_path, render_template
 from .training_analysis import TrainingAnalysis, collect_training_images, snapshot_training_run
 from .workspace_manager import WorkspaceManager
 from .storage import ProjectStorageLayout, StoragePolicy
+from .dependency_resolution import BINARY_PIP_FLAGS
 
 LogCallback = Callable[[str], None]
 
@@ -26,10 +27,13 @@ class TrainingPreflightResult:
 
 def training_repair_args(action: str) -> list[str]:
     if action == "install_ultralytics":
-        return ["-m", "pip", "install", "--upgrade", "ultralytics"]
+        return [
+            "-m", "pip", "install", *BINARY_PIP_FLAGS, "--upgrade",
+            "ultralytics>=8.3.169", "dill>=0.3.8",
+        ]
     if action == "install_cuda_torch":
         return [
-            "-m", "pip", "install", "--upgrade", "torch", "torchvision", "torchaudio",
+            "-m", "pip", "install", *BINARY_PIP_FLAGS, "--upgrade", "torch", "torchvision", "torchaudio",
             "--index-url", "https://download.pytorch.org/whl/cu121",
         ]
     return []

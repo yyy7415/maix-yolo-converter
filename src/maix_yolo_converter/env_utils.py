@@ -9,6 +9,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from .runtime_modules import MODULE_GROUPS, probe_python_modules
+
 
 @dataclass(frozen=True)
 class CondaEnv:
@@ -68,13 +70,28 @@ def test_python_environment(python_executable: str) -> dict[str, object]:
     result: dict[str, object] = {"python": "OK" if py.exists() else "MISSING"}
     if not py.exists():
         return result
+    snapshot = probe_python_modules(py, MODULE_GROUPS)
+    result.update({
+        "executable": snapshot.executable,
+        "version": snapshot.version,
+        "architecture_bits": snapshot.architecture_bits,
+        "module_groups": {
+            group: {
+                item.requirement.import_name: (
+                    f"OK {item.version}".strip() if item.available else "MISSING"
+                )
+                for item in items
+            }
+            for group, items in snapshot.groups.items()
+        },
+    })
+    for items in snapshot.groups.values():
+        for item in items:
+            result.setdefault(item.requirement.import_name, "OK" if item.available else "MISSING")
     code = """
-import importlib.util, json, sys
-mods = ['onnx', 'torch', 'ultralytics', 'yaml', 'jinja2', 'pydantic', 'PySide6']
-out = {'executable': sys.executable, 'version': sys.version.split()[0]}
-for m in mods:
-    out[m] = 'OK' if importlib.util.find_spec(m) else 'MISSING'
-if out['torch'] == 'OK':
+import json
+out = {}
+try:
     try:
         import torch
         out['torch_version'] = str(torch.__version__)
@@ -83,17 +100,20 @@ if out['torch'] == 'OK':
         out['cuda_device_count'] = int(torch.cuda.device_count()) if out['cuda_available'] else 0
         out['cuda_devices'] = [torch.cuda.get_device_name(i) for i in range(out['cuda_device_count'])]
     except Exception as exc:
-        out['cuda_error'] = str(exc)
+        out['torch_error'] = str(exc)
+except Exception as exc:
+    out['torch_error'] = str(exc)
 print(json.dumps(out, ensure_ascii=False))
 """
-    try:
-        proc = subprocess.run([str(py), "-c", code], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
-        if proc.returncode == 0:
-            result.update(json.loads(proc.stdout.strip()))
-        else:
-            result["error"] = proc.stderr.strip() or proc.stdout.strip()
-    except Exception as exc:
-        result["error"] = str(exc)
+    if result.get("torch") == "OK":
+        try:
+            proc = subprocess.run([str(py), "-c", code], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
+            if proc.returncode == 0:
+                result.update(json.loads(proc.stdout.strip()))
+            else:
+                result["torch_error"] = proc.stderr.strip() or proc.stdout.strip()
+        except Exception as exc:
+            result["torch_error"] = str(exc)
     try:
         driver = subprocess.run(
             ["nvidia-smi", "--query-gpu=name,driver_version", "--format=csv,noheader"],

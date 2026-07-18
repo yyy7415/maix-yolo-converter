@@ -11,7 +11,7 @@ def test_settings_v4_python_fields(tmp_path: Path):
     path = tmp_path / "settings.yaml"
     path.write_text("settings_version: 2\nconda_env: joker\ntemplates: {}\n", encoding="utf-8")
     settings = load_settings(path)
-    assert settings.settings_version == 17
+    assert settings.settings_version == 18
     assert settings.theme_mode == "night"
     assert settings.python_executable == ""
     assert settings.conversion_python_executable == ""

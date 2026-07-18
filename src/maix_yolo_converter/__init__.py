@@ -15,4 +15,4 @@ def _bootstrap_storage() -> None:
 
 _bootstrap_storage()
 
-__version__ = "0.1.2"
+__version__ = "0.1.3"
