@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  APP_VERSION: 0.1.1
+  APP_VERSION: 0.1.2
   QT_QPA_PLATFORM: offscreen
   MAIX_DISABLE_ONBOARDING: "1"
 
@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
     steps:
       - name: Check out complete history
         uses: actions/checkout@v4

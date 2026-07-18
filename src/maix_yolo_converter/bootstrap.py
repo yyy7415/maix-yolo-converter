@@ -12,6 +12,12 @@ import time
 from pathlib import Path
 
 from .python_compat import MIN_PYTHON_VERSION
+from .dependency_resolution import (
+    DependencyResolutionRequest,
+    build_binary_install_command,
+    collect_installed_packages,
+    write_resolved_environment_manifest,
+)
 
 
 REQUIRED_MODULES = ("PySide6", "onnx", "yaml", "jinja2", "pydantic", "ultralytics")
@@ -69,7 +75,15 @@ def _ready(python: Path) -> bool:
     return bool(inspect_runtime(python).get("runtime_ready"))
 
 
-def persist_runtime(data_root: Path, inspection: dict[str, object], mode: str, source: str, lock_hash: str = "") -> Path:
+def persist_runtime(
+    data_root: Path,
+    inspection: dict[str, object],
+    mode: str,
+    source: str,
+    lock_hash: str = "",
+    manifest_path: str = "",
+    manifest_sha256: str = "",
+) -> Path:
     bootstrap = data_root / "config" / "bootstrap.json"
     bootstrap.parent.mkdir(parents=True, exist_ok=True)
     payload = {
@@ -89,6 +103,14 @@ def persist_runtime(data_root: Path, inspection: dict[str, object], mode: str, s
     }
     if lock_hash:
         payload["requirements_lock_sha256"] = lock_hash
+    if not manifest_path:
+        manifests = sorted((data_root / "history" / "setup").glob("resolved_environment_*.json"))
+        if manifests:
+            manifest_path = str(manifests[-1])
+            manifest_sha256 = hashlib.sha256(Path(manifest_path).read_bytes()).hexdigest()
+    if manifest_path:
+        payload["resolved_manifest_path"] = manifest_path
+        payload["resolved_manifest_sha256"] = manifest_sha256
     temporary = bootstrap.with_suffix(".json.tmp")
     temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(temporary, bootstrap)
@@ -163,12 +185,17 @@ class BootstrapWindow:
             lock_hash = hashlib.sha256(lock.read_bytes()).hexdigest()
             if lock_hash != expected: raise RuntimeError("转换环境依赖锁文件 SHA-256 校验失败")
             if not self.python.is_file(): commands.append([str(self.base_python), "-m", "venv", str(self.venv)])
-            commands.append([str(self.python), "-m", "pip", "install", "--disable-pip-version-check", "-r", str(lock)])
+            commands.append(build_binary_install_command(DependencyResolutionRequest(self.python, packages=("pip",), upgrade_pip=True)))
+            commands.append(build_binary_install_command(DependencyResolutionRequest(self.python, requirements_file=lock)))
             commands.append([str(self.python), "-m", "pip", "install", "--disable-pip-version-check", "--no-deps", "-e", str(self.project)])
             env = os.environ.copy(); env["PIP_CACHE_DIR"] = str(self.data_root / "cache" / "pip"); env["TEMP"] = env["TMP"] = str(self.data_root / "temp")
             Path(env["TEMP"]).mkdir(parents=True, exist_ok=True)
             for command in commands: self._command(command, env)
             inspection = inspect_runtime(self.python)
+            if not inspection.get("runtime_ready"):
+                raise RuntimeError("必要模块验证失败；请查看安装日志")
+            packages = collect_installed_packages(self.python)
+            write_resolved_environment_manifest(self.data_root, self.python, lock_hash, packages)
             if not inspection.get("runtime_ready"): raise RuntimeError("安装完成，但必要模块验证失败")
             persist_runtime(self.data_root, inspection, "managed", "项目转换环境", lock_hash)
             self.runtime_inspection = inspection
@@ -185,7 +212,9 @@ class BootstrapWindow:
             if self.cancelled.is_set(): self.process.terminate(); raise RuntimeError("用户已取消")
             self.events.put(("log", line.rstrip()))
             with self.log_path.open("a", encoding="utf-8") as stream: stream.write(line)
-        if self.process.wait(): raise RuntimeError(f"命令失败，退出码 {self.process.returncode}")
+        if self.process.wait() and "--only-binary=:all:" in command:
+            raise RuntimeError("未找到兼容二进制 wheel，已阻止源码编译，请更换 Python 版本或复用已有完整环境")
+        if self.process.returncode: raise RuntimeError(f"命令失败，退出码 {self.process.returncode}")
 
     def _poll(self) -> None:
         try:

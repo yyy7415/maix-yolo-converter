@@ -4,6 +4,8 @@ import json
 import subprocess
 from pathlib import Path
 
+from .dependency_resolution import BINARY_PIP_FLAGS
+
 ANALYSIS_MODULES = {"numpy": "numpy", "matplotlib": "matplotlib", "Pillow": "PIL"}
 
 
@@ -24,4 +26,4 @@ def check_analysis_dependencies(python_executable: str) -> dict[str, bool]:
 
 
 def analysis_install_args() -> list[str]:
-    return ["-m", "pip", "install", "numpy", "matplotlib", "Pillow"]
+    return ["-m", "pip", "install", *BINARY_PIP_FLAGS, "numpy>=2.1.3", "matplotlib>=3.8", "Pillow>=11.3"]

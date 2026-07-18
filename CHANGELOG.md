@@ -2,6 +2,14 @@
 
 All notable changes are documented in this file.
 
+## [0.1.2] - 2026-07-18
+
+### Fixed
+
+- Resolve conversion and optional dependencies from Python/platform-compatible binary wheels instead of compiling pinned packages from source.
+- Record the concrete dependency versions selected on each machine.
+- Expand clean Windows validation to Python 3.14.
+
 ## [0.1.1] - 2026-07-16
 
 ### Changed
@@ -24,5 +32,6 @@ All notable changes are documented in this file.
 - Project-scoped storage, cache cleanup and privacy scanning.
 - Lightweight Windows installer and reproducible GitHub release workflow.
 
+[0.1.2]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.1.2
 [0.1.1]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.1.1
 [0.1.0]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.1.0

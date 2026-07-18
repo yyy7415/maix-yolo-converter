@@ -15,6 +15,12 @@ from .setup_models import PythonCandidate, SetupCancellationToken, SetupProgress
 from .storage import ProjectStorageLayout, runtime_environment
 from .bootstrap import REQUIRED_MODULES, inspect_runtime
 from .python_compat import PYTHON_REQUIREMENT_LABEL
+from .dependency_resolution import (
+    DependencyResolutionRequest,
+    DependencyResolutionService,
+    ResolvedEnvironmentManifest,
+    build_binary_install_command,
+)
 
 
 PYTHON_INSTALL_GUIDE = "https://www.python.org/downloads/windows/"
@@ -192,6 +198,8 @@ class PythonEnvironmentService:
     def __init__(self, layout: ProjectStorageLayout, project_root: Path | None = None) -> None:
         self.layout = layout
         self.project_root = (project_root or layout.project_root).resolve()
+        self.last_manifest: ResolvedEnvironmentManifest | None = None
+        self.dependency_service = DependencyResolutionService(layout.root)
 
     @property
     def python_path(self) -> Path:
@@ -224,11 +232,19 @@ class PythonEnvironmentService:
         if not lock.is_file():
             raise RuntimeError(f"发行包缺少转换环境锁文件：{lock}")
         self._verify_lock(lock)
-        progress(SetupProgress("python", "正在安装固定版本转换依赖", current_item=lock.name))
+        progress(SetupProgress("python", "正在根据当前 Python 解析兼容二进制依赖", current_item=lock.name))
         env = os.environ.copy()
         env.update(runtime_environment(self.layout))
         self._run(
-            [str(self.python_path), "-m", "pip", "install", "--disable-pip-version-check", "-r", str(lock)],
+            build_binary_install_command(
+                DependencyResolutionRequest(self.python_path, packages=("pip",), upgrade_pip=True)
+            ),
+            token, log, env,
+        )
+        self._run(
+            build_binary_install_command(
+                DependencyResolutionRequest(self.python_path, requirements_file=lock)
+            ),
             token, log, env,
         )
         if (self.project_root / "pyproject.toml").is_file():
@@ -236,8 +252,12 @@ class PythonEnvironmentService:
                 [str(self.python_path), "-m", "pip", "install", "--disable-pip-version-check", "--no-deps", "-e", str(self.project_root)],
                 token, log, env,
             )
+        packages = self.dependency_service.collect_installed_packages(self.python_path)
+        self.last_manifest = self.dependency_service.write_resolved_environment_manifest(
+            self.python_path, self._verify_lock(lock), packages,
+        )
         if not self.is_ready():
-            raise RuntimeError("转换环境已创建，但必要模块验证失败；请查看安装日志")
+            raise RuntimeError("转换环境已创建，但必要模块验证失败；请查看安装日志和实际依赖清单")
         return self.python_path
 
     @staticmethod
@@ -277,5 +297,7 @@ class PythonEnvironmentService:
                 for tail in proc.stdout:
                     log(tail.rstrip())
                 break
+        if proc.returncode and "--only-binary=:all:" in command:
+            raise RuntimeError("未找到兼容二进制 wheel，已阻止源码编译，请更换 Python 版本或复用已有完整环境")
         if proc.returncode:
             raise RuntimeError(f"命令执行失败，退出码 {proc.returncode}：{subprocess.list2cmdline(command)}")

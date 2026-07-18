@@ -1,4 +1,4 @@
-# Maix YOLO Converter v0.1.1
+# Maix YOLO Converter v0.1.2
 
 This is the first public prerelease of the MaixCAM / MaixCAM2 YOLO desktop
 workflow.
@@ -9,7 +9,7 @@ workflow.
   a warning. Verify the accompanying SHA-256 file before running it.
 - Installation to the Windows system drive is intentionally blocked. Choose
   a non-system fixed drive.
-- Install 64-bit Python 3.10 or newer before first launch. Python 3.10-3.13 are validated by CI.
+- Install 64-bit Python 3.10 or newer before first launch. Python 3.10-3.14 are validated by CI.
 - Docker Desktop and WSL2 are required only for device conversion toolchains.
 - Python packages, model weights and Docker images are not bundled. The
   environment wizard explains and confirms each download.

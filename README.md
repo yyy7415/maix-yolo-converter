@@ -49,22 +49,22 @@
 
 ## 面向新电脑安装
 
-1. 安装 [64 位 Python 3.10 或更高版本](https://www.python.org/downloads/windows/)，安装时建议勾选 `Add python.exe to PATH`。本版 CI 完整验证 Python 3.10–3.13。
+1. 安装 [64 位 Python 3.10 或更高版本](https://www.python.org/downloads/windows/)，安装时建议勾选 `Add python.exe to PATH`。本版 CI 完整验证 Python 3.10–3.14。
 2. 安装 [Docker Desktop for Windows](https://docs.docker.com/desktop/setup/install/windows-install/) 并启用 [WSL2](https://learn.microsoft.com/windows/wsl/install/)。应用不会静默运行管理员安装器。
-3. 从 GitHub Releases 下载 `MaixYoloConverter-Setup-0.1.1.exe` 和同名 `.sha256`，校验后安装到非系统盘。安装器会阻止系统盘目标。
+3. 从 GitHub Releases 下载 `MaixYoloConverter-Setup-0.1.2.exe` 和同名 `.sha256`，校验后安装到非系统盘。安装器会阻止系统盘目标。
 4. 启动器优先复用依赖完整的 64 位 Python 3.10+ 或 Conda 环境；仅在现有环境缺包时，经用户确认后创建 `<data_root>\envs\converter`。CUDA 环境可同时作为默认训练和 SAM2 Python。
 5. 在环境向导中选择设备并确认大文件下载。Docker 大文件仍在 C 盘时，向导会先要求迁移 Docker disk image。
 
-`v0.1.1` 安装包尚未使用可信 Authenticode 证书签名，Windows SmartScreen 可能显示警告。只从本仓库 Releases 下载，并执行：
+`v0.1.2` 安装包尚未使用可信 Authenticode 证书签名，Windows SmartScreen 可能显示警告。只从本仓库 Releases 下载，并执行：
 
 ```powershell
-Get-FileHash .\MaixYoloConverter-Setup-0.1.1.exe -Algorithm SHA256
-Get-Content .\MaixYoloConverter-Setup-0.1.1.exe.sha256
+Get-FileHash .\MaixYoloConverter-Setup-0.1.2.exe -Algorithm SHA256
+Get-Content .\MaixYoloConverter-Setup-0.1.2.exe.sha256
 ```
 
 两处哈希必须一致。安装包只包含轻量启动器、应用源码和默认配置，不包含 Python、模型、数据集或 Docker 镜像。Windows 安装临时文件、开始菜单快捷方式和卸载注册信息仍可能由系统写入用户配置区。
 
-固定兼容工具链：MaixCAM 使用 `sophgo/tpuc_dev:v3.2` 与 `tpu_mlir==1.28.1`；MaixCAM2 使用 Pulsar2 6.0，目标硬件为 `AX620E`。两者都支持官方离线包导入和 SHA-256 校验。
+固定兼容工具链：MaixCAM 使用 `sophgo/tpuc_dev:v3.2` 与 `tpu_mlir==1.28.1`；MaixCAM2 使用 Pulsar2 6.0，目标硬件为 `AX620E`。Python 依赖会根据解释器和平台自动选择兼容 wheel，并记录实际版本；两者都支持官方离线包导入和 SHA-256 校验。
 
 官方教程：[MaixCAM](https://wiki.sipeed.com/maixpy/doc/zh/ai_model_converter/maixcam.html)；[MaixCAM2](https://wiki.sipeed.com/maixpy/doc/zh/ai_model_converter/maixcam2.html)。
 

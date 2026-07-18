@@ -4,6 +4,8 @@ import json
 import subprocess
 from pathlib import Path
 
+from ..dependency_resolution import BINARY_PIP_FLAGS
+
 
 ANNOTATION_MODULES = {
     "torch": "torch",
@@ -62,7 +64,7 @@ def check_annotation_environment(python_executable: str) -> dict[str, object]:
 
 def annotation_install_args() -> list[str]:
     return [
-        "-m", "pip", "install", "transformers>=4.45", "Pillow>=10",
+        "-m", "pip", "install", *BINARY_PIP_FLAGS, "torch>=2.7.1", "torchvision>=0.22.1", "transformers>=4.45", "Pillow>=11.3",
         "huggingface-hub>=0.25", "safetensors>=0.4", "truststore>=0.10", "keyring>=25",
         "ctranslate2>=4.0,<5", "sentencepiece>=0.2,<0.3",
     ]

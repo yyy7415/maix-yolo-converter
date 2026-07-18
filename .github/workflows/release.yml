@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing or new release tag, for example v0.1.1
+        description: Existing or new release tag, for example v0.1.2
         required: true
-        default: v0.1.1
+        default: v0.1.2
 
 permissions:
   contents: write
@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
     steps:
       - name: Check out release source
         uses: actions/checkout@v4
@@ -59,7 +59,7 @@ jobs:
           python -m pip check
 
   validate-build-release:
-    name: Build v0.1.1 prerelease
+    name: Build v0.1.2 prerelease
     needs: compatibility
     runs-on: windows-latest
     timeout-minutes: 45
