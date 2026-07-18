@@ -21,6 +21,12 @@ def frame_orientation(width: int, height: int) -> str:
 
 
 def _parse_exif_datetime(path: Path) -> datetime | None:
+    # A source directory may be temporarily offline during a rescan.  Avoid
+    # invoking Ultralytics' Image.open wrapper for a missing file: that wrapper
+    # may try to auto-install the optional pi-heif plugin even though no image
+    # decoding is needed here.
+    if not path.is_file():
+        return None
     try:
         from PIL import ExifTags, Image
 
