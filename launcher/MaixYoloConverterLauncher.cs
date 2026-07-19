@@ -15,11 +15,6 @@ namespace MaixYoloConverterLauncher
         private const string PythonGuide = "https://www.python.org/downloads/windows/";
         private const string PythonRequirement = "64 位 Python 3.10+";
         private const int MinPythonMinor = 10;
-        private static readonly string[] RequiredModules = {
-            "PySide6", "PySide6.QtCharts", "onnx", "numpy", "yaml", "jinja2", "pydantic",
-            "torch", "torchvision", "ultralytics", "dill", "PIL", "cv2"
-        };
-
         private sealed class PythonCandidate
         {
             public string Path = "";
@@ -61,14 +56,17 @@ namespace MaixYoloConverterLauncher
             {
                 string output = DiagnosticOutputPath(args, projectRoot);
                 WriteDiagnostics(output, projectRoot, dataRoot, candidates);
-                return candidates.Any(x => x.RuntimeReady) ? 0 : 2;
+                return candidates.Any(x => x.BasicValid) ? 0 : 2;
             }
 
             Directory.CreateDirectory(Path.Combine(dataRoot, "config"));
             Directory.CreateDirectory(Path.Combine(dataRoot, "cache"));
             Directory.CreateDirectory(Path.Combine(dataRoot, "temp"));
 
-            PythonCandidate selected = candidates.FirstOrDefault(x => x.RuntimeReady);
+            // The launcher only selects a runnable interpreter. Complete
+            // dependency and toolchain validation belongs to Python's
+            // EnvironmentProbeService after bootstrap starts.
+            PythonCandidate selected = candidates.FirstOrDefault(x => x.BasicValid);
             if (selected == null)
             {
                 PythonCandidate basic = candidates.FirstOrDefault(x => x.BasicValid);
@@ -114,10 +112,9 @@ namespace MaixYoloConverterLauncher
             if (basic != null)
             {
                 DialogResult answer = MessageBox.Show(
-                    "检测到可用的 " + PythonRequirement + "：\n" + basic.Path + "\n\n缺少运行模块："
-                    + (String.IsNullOrWhiteSpace(basic.MissingModules) ? "未知" : basic.MissingModules)
-                    + "\n\n点击“是”使用它创建项目独立环境；点击“否”选择其他 python.exe；点击“取消”退出。",
-                    "现有 Python 环境依赖不完整", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Information);
+                    "检测到可启动的 " + PythonRequirement + "：\n" + basic.Path
+                    + "\n\n完整依赖检查将在应用内执行。\n\n点击“是”继续；点击“否”选择其他 python.exe；点击“取消”退出。",
+                    "确认 Python 环境", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Information);
                 if (answer == DialogResult.Yes) return basic;
                 if (answer == DialogResult.Cancel) return null;
                 return BrowsePython();
@@ -306,15 +303,9 @@ namespace MaixYoloConverterLauncher
         {
             var result = new PythonCandidate { Path = path, Source = source };
             if (!File.Exists(path)) { result.Error = "文件不存在"; return result; }
-            string modules = String.Join(",", RequiredModules.Select(x => "'" + x + "'"));
             string code =
-                "import importlib.util,struct,sys\n" +
-                "mods=(" + modules + ",)\n" +
-                "def ok(m):\n try:\n  return importlib.util.find_spec(m) is not None\n except Exception:\n  return False\n" +
-                "missing=[m for m in mods if not ok(m)]\n" +
-                "tv=''\nca=False\ndev=[]\n" +
-                "try:\n import torch\n tv=str(torch.__version__)\n ca=bool(torch.cuda.is_available())\n dev=[torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())] if ca else []\nexcept Exception:\n pass\n" +
-                "print('\\x1f'.join((sys.executable,'.'.join(map(str,sys.version_info[:3])),str(struct.calcsize('P')*8),','.join(missing),tv,'1' if ca else '0',';'.join(dev))))";
+                "import struct,sys\n" +
+                "print('\\x1f'.join((sys.executable,'.'.join(map(str,sys.version_info[:3])),str(struct.calcsize('P')*8),'','','0','')))";
             string encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(code));
             try
             {
@@ -337,7 +328,7 @@ namespace MaixYoloConverterLauncher
                         && version.Major == 3 && version.Minor >= MinPythonMinor && result.Bits == 64;
                     if (!result.BasicValid)
                         result.Error = "仅支持 " + PythonRequirement;
-                    result.RuntimeReady = result.BasicValid && String.IsNullOrWhiteSpace(result.MissingModules);
+                    result.RuntimeReady = result.BasicValid;
                     return result;
                 }
             }

@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Callable, Iterable, Literal
 
 from .config import AppSettings, Device
-from .env_utils import DockerContainer, docker_bind_mounts, list_docker_containers
+from .env_utils import DockerContainer, docker_bind_mounts, list_docker_containers, start_docker_container
 from .setup_models import ToolchainStatus
 from .storage import ProjectStorageLayout
 from .toolchain_validation import CommandRunner, ToolchainValidationResult, validate_toolchain_container
@@ -49,12 +49,14 @@ class ToolchainDiscoveryService:
         *,
         containers: Callable[[], list[DockerContainer]] = list_docker_containers,
         mounts: Callable[[str], list[tuple[str, str]]] = docker_bind_mounts,
+        starter: Callable[[str], tuple[bool, str]] = start_docker_container,
         runner: CommandRunner | None = None,
     ) -> None:
         self.layout = layout
         self.settings = settings
         self._containers = containers
         self._mounts = mounts
+        self._starter = starter
         self._runner = runner
 
     def discover_all(self, selected: Iterable[Device] = ()) -> dict[Device, ToolchainCapabilityReport]:
@@ -64,6 +66,20 @@ class ToolchainDiscoveryService:
             device: self.discover(device, containers, selected=(not selected_set or device in selected_set))
             for device in ("MaixCAM", "MaixCAM2")
         }
+
+    def activate_adopted_containers(self) -> dict[Device, tuple[bool, str]]:
+        """Start only containers already adopted by the application."""
+        results: dict[Device, tuple[bool, str]] = {}
+        adopted = set(self.settings.prepared_devices) | set(self.settings.toolchain_validations)
+        for device in ("MaixCAM", "MaixCAM2"):
+            if device not in adopted:
+                continue
+            name = self._configured_name(device)
+            container = next((item for item in self._containers() if item.name == name), None)
+            if container is None or container.running:
+                continue
+            results[device] = self._starter(name)
+        return results
 
     def discover(
         self,

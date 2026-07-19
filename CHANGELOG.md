@@ -2,6 +2,17 @@
 
 All notable changes are documented in this file.
 
+## [0.2.0] - 2026-07-20
+
+### Changed
+
+- Rebuilt environment detection around one canonical snapshot shared by the
+  launcher, setup wizard, settings, training, annotation and conversion pages.
+- Added v20 environment state, probe policy, atomic snapshot persistence and
+  structured repair actions.
+- Reduced the C# launcher to Python process discovery; module, CUDA, model and
+  toolchain capability checks now run in the Python probe service.
+
 ## [0.1.4] - 2026-07-19
 
 ### Fixed
@@ -55,6 +66,7 @@ All notable changes are documented in this file.
 
 [0.1.3]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.1.3
 [0.1.4]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.1.4
+[0.2.0]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.2.0
 [0.1.2]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.1.2
 [0.1.1]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.1.1
 [0.1.0]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.1.0

@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from ..config import AppSettings, Device, save_settings
 from ..environment_probe import EnvironmentProbe, environment_ready_for
+from ..environment_service import EnvironmentProbeService
 from ..python_environment import PYTHON_INSTALL_GUIDE, PythonEnvironmentService, inspect_python
 from ..setup_models import EnvironmentSnapshot, SetupCancellationToken, SetupPlan, SetupProgress
 from ..storage import ProjectStorageLayout
@@ -39,7 +40,7 @@ class ProbeWorker(QObject):
     finished = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, probe: EnvironmentProbe) -> None:
+    def __init__(self, probe: EnvironmentProbeService) -> None:
         super().__init__()
         self.probe = probe
 
@@ -249,11 +250,13 @@ class EnvironmentSetupDialog(QDialog):
         if self.is_busy:
             return
         self.probe_summary.setPlainText("正在检测，请稍候...")
-        self._start_worker(ProbeWorker(EnvironmentProbe(self.layout, self.settings)), self._probe_finished, self._failed)
+        self._start_worker(ProbeWorker(EnvironmentProbeService(self.layout, self.settings)), self._probe_finished, self._failed)
 
-    def _probe_finished(self, snapshot: EnvironmentSnapshot) -> None:
+    def _probe_finished(self, canonical_snapshot) -> None:
+        snapshot: EnvironmentSnapshot = EnvironmentProbe._to_legacy(canonical_snapshot)
+        self.canonical_snapshot = canonical_snapshot
         self.snapshot = snapshot
-        self.probeCompleted.emit(snapshot)
+        self.probeCompleted.emit(canonical_snapshot)
         python = snapshot.python
         lines = [
             f"Windows：{snapshot.windows_version}",

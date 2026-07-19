@@ -13,14 +13,14 @@ templates:
   maixcam2: old-maixcam2
 """, encoding="utf-8")
     settings = load_settings(path)
-    assert settings.settings_version == 19
+    assert settings.settings_version == 20
     assert settings.output_mode == "model_workspace"
     assert settings.workspace_directory_name == "maix_yolo_workspace"
     assert settings.theme_mode == "night"
     assert settings.templates.maixcam == DEFAULT_MAIXCAM_TEMPLATE
     assert settings.templates.maixcam2 == DEFAULT_MAIXCAM2_TEMPLATE
     saved = path.read_text(encoding="utf-8")
-    assert "settings_version: 19" in saved
+    assert "settings_version: 20" in saved
     assert settings.data_root == str((tmp_path / "maix_yolo_data").resolve())
     assert settings.output_dir == str((tmp_path / "maix_yolo_data" / "outputs").resolve())
     assert "theme_mode: night" in saved
@@ -42,7 +42,7 @@ def test_settings_v5_adds_training_defaults(tmp_path: Path):
     path = tmp_path / "settings.yaml"
     path.write_text("settings_version: 3\ntemplates: {}\n", encoding="utf-8")
     settings = load_settings(path)
-    assert settings.settings_version == 19
+    assert settings.settings_version == 20
     assert settings.annotation_box_threshold == 0.35
     assert settings.annotation_grounding_model == "IDEA-Research/grounding-dino-tiny"
     assert settings.theme_mode == "night"
@@ -107,7 +107,7 @@ def test_v12_migrates_only_invalid_default_ultralytics_command(tmp_path: Path):
     assert migrated.default_train_patience == 10
 
 
-def test_settings_v18_to_v19_preserves_toolchain_records(tmp_path: Path):
+def test_settings_v19_to_v20_preserves_toolchain_records(tmp_path: Path):
     path = tmp_path / "settings.yaml"
     path.write_text(
         "settings_version: 18\n"
@@ -119,7 +119,24 @@ def test_settings_v18_to_v19_preserves_toolchain_records(tmp_path: Path):
         encoding="utf-8",
     )
     settings = load_settings(path)
-    assert settings.settings_version == 19
+    assert settings.settings_version == 20
     assert settings.toolchain_validations["MaixCAM2"]["container"] == "objective_poitra"
     assert settings.toolchain_validations["MaixCAM2"]["fingerprint"] == "abc"
+    assert settings.environment_snapshot_schema == 1
+    assert settings.environment_snapshot_path.endswith("environment_snapshot.json")
+    assert settings.environment_probe_policy["allow_network"] is False
+
+
+def test_environment_snapshot_path_cannot_escape_data_root(tmp_path: Path, monkeypatch):
+    monkeypatch.delenv("MAIX_YOLO_DATA_ROOT", raising=False)
+    path = tmp_path / "settings.yaml"
+    data_root = tmp_path / "managed"
+    path.write_text(
+        "settings_version: 20\n"
+        f"data_root: {data_root.as_posix()}\n"
+        f"environment_snapshot_path: {(tmp_path / 'outside.json').as_posix()}\n",
+        encoding="utf-8",
+    )
+    settings = load_settings(path)
+    assert Path(settings.environment_snapshot_path) == data_root / "config" / "environment_snapshot.json"
 

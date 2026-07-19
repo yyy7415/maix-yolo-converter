@@ -16,7 +16,7 @@ Backend = Literal["auto", "native", "docker"]
 ThemeMode = Literal["night", "day"]
 SUPPORTED_YOLO_TYPES: list[YoloType] = ["yolov5", "yolov8", "yolo11", "yolo26"]
 ULTRALYTICS_YOLO_TYPES: set[YoloType] = {"yolov8", "yolo11", "yolo26"}
-CURRENT_SETTINGS_VERSION = 19
+CURRENT_SETTINGS_VERSION = 20
 OLD_DEFAULT_CLIP_MODEL = "openai/clip-vit-base-patch32"
 DEFAULT_CLIP_MODEL = "laion/CLIP-ViT-B-32-laion2B-s34B-b79K"
 
@@ -147,6 +147,18 @@ class AppSettings(BaseModel):
     })
     toolchain_manifest_hash: str = ""
     setup_state: dict[str, Any] = Field(default_factory=dict)
+    environment_snapshot_schema: int = 1
+    environment_snapshot_path: str = ""
+    environment_probe_policy: dict[str, bool] = Field(default_factory=lambda: {
+        "allow_start_adopted_container": True,
+        "allow_network": False,
+        "allow_install": False,
+        "allow_create": False,
+        "allow_pull": False,
+    })
+    environment_last_probe_at: str = ""
+    environment_state: dict[str, Any] = Field(default_factory=dict)
+    environment_actions: list[dict[str, Any]] = Field(default_factory=list)
     yolov5_export_py: str = "export.py"
     yolov5_train_py: str = "train.py"
     output_dir: str = Field(default_factory=lambda: str(ProjectStorageLayout.current().outputs))
@@ -332,6 +344,20 @@ def _migrate_settings_data(data: dict[str, Any], project_root: Path | None = Non
         data.setdefault("toolchain_validations", {})
         data["settings_version"] = CURRENT_SETTINGS_VERSION
         changed = True
+    if version < 20:
+        layout = ProjectStorageLayout.from_project(project_root or Path.cwd(), data.get("data_root"))
+        data.setdefault("environment_snapshot_schema", 1)
+        data.setdefault("environment_snapshot_path", str(layout.config / "environment_snapshot.json"))
+        data.setdefault("environment_probe_policy", {
+            "allow_start_adopted_container": True,
+            "allow_network": False, "allow_install": False,
+            "allow_create": False, "allow_pull": False,
+        })
+        data.setdefault("environment_last_probe_at", "")
+        data.setdefault("environment_state", {})
+        data.setdefault("environment_actions", [])
+        data["settings_version"] = CURRENT_SETTINGS_VERSION
+        changed = True
     return data, changed
 
 
@@ -346,6 +372,17 @@ def _resolve_managed_paths(settings: AppSettings, project_root: Path) -> AppSett
     ):
         value = Path(str(getattr(settings, name))).expanduser()
         setattr(settings, name, str((value if value.is_absolute() else project_root / value).resolve() if value else fallback))
+    raw_snapshot_path = str(settings.environment_snapshot_path or "").strip()
+    snapshot_path = Path(raw_snapshot_path).expanduser() if raw_snapshot_path else layout.config / "environment_snapshot.json"
+    resolved_snapshot = (snapshot_path if snapshot_path.is_absolute() else layout.config / snapshot_path).resolve()
+    try:
+        resolved_snapshot.relative_to(layout.root.resolve())
+    except ValueError:
+        # Environment snapshots are application-managed state and must stay
+        # below the selected data root.  Ignore stale/legacy absolute paths
+        # instead of writing outside the project.
+        resolved_snapshot = (layout.config / "environment_snapshot.json").resolve()
+    settings.environment_snapshot_path = str(resolved_snapshot)
     return settings
 
 

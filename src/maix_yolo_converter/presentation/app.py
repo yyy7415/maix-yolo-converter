@@ -44,8 +44,8 @@ from PySide6.QtWidgets import (
 
 from ..analysis_dependencies import analysis_install_args, check_analysis_dependencies
 from ..config import AppSettings, DEFAULT_MAIXCAM2_DOCKER_TEMPLATE, DEFAULT_MAIXCAM2_TEMPLATE, DEFAULT_MAIXCAM_DOCKER_TEMPLATE, DEFAULT_MAIXCAM_TEMPLATE, DEFAULT_PT_EXPORT_ULTRALYTICS, DEFAULT_PT_EXPORT_YOLOV5, DEFAULT_TRAIN_ULTRALYTICS, DEFAULT_TRAIN_YOLOV5, SUPPORTED_YOLO_TYPES, load_runtime_settings, save_settings
-from ..env_utils import check_toolchain_commands, list_conda_envs, test_python_environment
-from ..environment_probe import EnvironmentProbe, environment_ready_for
+from ..env_utils import list_conda_envs, test_python_environment
+from ..environment_probe import environment_ready_for
 from ..mud import parse_labels
 from ..history import HistoryRecord, HistoryRegistry
 from ..guides import GUIDE_CONTENT_VERSION, GuideProgress, GuideRegistry
@@ -53,7 +53,6 @@ from ..netron_utils import build_netron_launch_plan, launch_netron
 from ..onnx_utils import NodeInfo, OnnxInfo, filter_nodes, infer_input_hw
 from ..pt_utils import PtInfo
 from ..pt_inspection import PtInspectionService
-from ..runtime_modules import MODULE_GROUPS, probe_python_modules
 from ..recommender import RecommendationResult, recommend_outputs
 from ..pretrained_models import PretrainedModelManager
 from ..storage import ProjectStorageLayout, StoragePolicy, StoragePolicyError, configure_runtime_environment, storage_usage_summary
@@ -73,6 +72,7 @@ from .state import LEGACY_PAGE_ORDER, PAGE_BY_ID, PAGE_DESCRIPTORS, FeatureEntry
 from .storage_cleanup_dialog import StorageCleanupDialog, format_bytes
 from .setup_wizard import EnvironmentSetupDialog
 from .notifications import DialogPresenter
+from .environment_state import EnvironmentStateStore
 from .theme import theme_tokens
 from .widgets import CollapsibleContextPanel, DropLineEdit, NextActionBanner, WrappedLabelController, icon
 from .workers import ConvertWorker, ModelPrepareWorker, ParseWorker, StorageCleanupScanWorker, StorageCleanupWorker, TrainWorker
@@ -131,6 +131,12 @@ class MainWindow(QMainWindow):
         self._close_when_idle = False
         self.environment_dialog: EnvironmentSetupDialog | None = None
         self.environment_snapshot = None
+        self.environment_canonical_snapshot = None
+        self.environment_state = EnvironmentStateStore(self.storage_layout, self.settings, self.settings_path, self)
+        self.environment_state.snapshotChanged.connect(self._canonical_environment_updated)
+        self.environment_state.probeFailed.connect(self._environment_probe_failed)
+        if self.environment_state.snapshot is not None:
+            self._canonical_environment_updated(self.environment_state.snapshot)
         self.dialog_presenter = DialogPresenter(self)
         self.setWindowTitle("MaixCAM / MaixCAM2 YOLO 模型转换工作台")
         self.setMinimumSize(1100, 700)
@@ -156,6 +162,9 @@ class MainWindow(QMainWindow):
         self.wrapped_label_controller = WrappedLabelController(self)
         QTimer.singleShot(0, self.wrapped_label_controller.refresh_all)
         QTimer.singleShot(0, self._refresh_analysis_dependencies)
+        # Fresh installs probe inside the environment wizard. Existing
+        # installations refresh through the same store when the user opens the
+        # wizard or requests a recheck, keeping startup non-blocking.
         self._switch_workspace_page(PageId.HOME)
         self.statusBar().showMessage("就绪")
 
@@ -182,6 +191,8 @@ class MainWindow(QMainWindow):
             return True
         if self.environment_dialog and self.environment_dialog.is_busy:
             return True
+        if self.environment_state.busy:
+            return True
         if hasattr(self, "annotation_page"):
             return bool(
                 (self.annotation_page.task_thread and self.annotation_page.task_thread.isRunning())
@@ -194,6 +205,7 @@ class MainWindow(QMainWindow):
         if not self._has_running_tasks():
             if hasattr(self, "search_shortcut"):
                 self.search_shortcut.setEnabled(False)
+            self.environment_state.close()
             event.accept(); return
         if not self._close_when_idle:
             answer = QMessageBox.question(
@@ -211,6 +223,7 @@ class MainWindow(QMainWindow):
                 self.dataset_merge_dialog.worker.cancel()
             if self.environment_dialog and self.environment_dialog.is_busy:
                 self.environment_dialog._cancel_or_close()
+            self.environment_state.cancel()
             if hasattr(self, "annotation_page"):
                 self.annotation_page._cancel_export(); self.annotation_page._cancel_task()
         event.ignore(); QTimer.singleShot(250, self._close_if_idle)
@@ -549,8 +562,27 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(0, self._refocus_environment_dialog)
 
     def _environment_probe_updated(self, snapshot) -> None:
-        self.environment_snapshot = snapshot
+        self.environment_state.publish(snapshot)
+
+    def _canonical_environment_updated(self, snapshot) -> None:
+        self.environment_canonical_snapshot = snapshot
+        self.environment_snapshot = self.environment_state.legacy_snapshot
         self._refresh_toolchain_gate()
+        devices = tuple(self.settings.prepared_devices)
+        ready = bool(devices) and bool(self.environment_snapshot) and environment_ready_for(self.environment_snapshot, devices)
+        detail = "环境已就绪：" + "、".join(devices) if ready else "环境检测完成，存在可选或待处理项"
+        if hasattr(self, "home_page"):
+            self.home_page.update_environment(detail, ready)
+
+    def _refresh_environment_state(self) -> None:
+        self.environment_state.refresh()
+
+    def _environment_probe_failed(self, message: str) -> None:
+        self.dialog_presenter.present(
+            "canonical-environment-probe-failed", "环境检测失败", message,
+            level="critical", action_text="重新检测", on_action=self._refresh_environment_state,
+            is_stale=lambda: not self.isVisible(),
+        )
 
     def _refocus_environment_dialog(self) -> None:
         dialog = self.environment_dialog
@@ -561,13 +593,8 @@ class MainWindow(QMainWindow):
         dialog.setFocus(Qt.FocusReason.ActiveWindowFocusReason)
 
     def _environment_setup_completed(self, _result) -> None:
-        self.environment_snapshot = EnvironmentProbe(self.storage_layout, self.settings).probe()
-        devices = tuple(self.settings.prepared_devices)
-        ready = bool(devices) and environment_ready_for(self.environment_snapshot, devices)
-        detail = "环境已就绪：" + "、".join(devices) if ready else "环境仍有待处理项"
-        self.home_page.update_environment(detail, ready)
-        self._refresh_toolchain_gate()
-        self._show_toast(detail, tone="success" if ready else "warning")
+        self._refresh_environment_state()
+        self._show_toast("工具链操作完成，正在刷新统一环境状态", tone="success")
 
     def _environment_dialog_closed(self, _code: int) -> None:
         self.dialog_presenter.cancel_prefix("toolchain-candidate:")
@@ -2611,28 +2638,28 @@ class MainWindow(QMainWindow):
             self._show_toast("已选择 Python 解释器")
 
     def _test_selected_environment(self) -> None:
-        py = self.python_executable_edit.text().strip()
-        result = test_python_environment(py)
-        tools = check_toolchain_commands()
-        probe_settings = self.settings.model_copy(deep=True)
-        probe_settings.toolchain_containers = {
-            "MaixCAM": self.maixcam_container_edit.text().strip() or self.settings.maixcam_docker_container,
-            "MaixCAM2": self.maixcam2_container_edit.text().strip() or self.settings.maixcam2_docker_container,
-        }
-        probe_settings.maixcam_docker_container = probe_settings.toolchain_containers["MaixCAM"]
-        probe_settings.maixcam2_docker_container = probe_settings.toolchain_containers["MaixCAM2"]
-        snapshot = EnvironmentProbe(self.storage_layout, probe_settings).probe()
-        lines = ["当前所选训练/SAM2 Python:"] + [f"  {k}: {v}" for k, v in result.items()]
-        conversion = probe_python_modules(self.settings.conversion_python_executable, MODULE_GROUPS)
-        lines += ["", f"PT/ONNX 转换 Python: {conversion.executable} {conversion.version}", "模块能力:"]
-        for group, items in conversion.groups.items():
-            missing = [item.requirement.import_name for item in items if not item.available]
-            lines.append(f"  {group}: {'OK' if not missing else 'MISSING ' + ', '.join(missing)}")
-        lines += ["", "说明:", "  Python 模块 MISSING 表示当前所选 Python 无法导入该模块；与 Windows PATH 或 Docker 无关。"]
-        lines += ["", "Windows PATH 工具链:"] + [f"  {k}: {v}" for k, v in tools.items()]
-        lines += ["", "Docker 工具链（按能力发现）:"]
-        for device, status in snapshot.toolchains.items():
-            lines.append(f"  {device}: {status.state} · {status.version or '版本未知'} · {status.container or '未发现'} · {status.detail}")
+        snapshot = self.environment_canonical_snapshot or self.environment_state.snapshot
+        if snapshot is None:
+            self._refresh_environment_state()
+            self._show_toast("正在后台执行统一环境检测，请稍候再查看诊断")
+            return
+        lines = ["统一环境快照", f"探测时间：{snapshot.probed_at}", f"探测 ID：{snapshot.probe_id}", ""]
+        for role, details in snapshot.roles.items():
+            if not isinstance(details, dict):
+                continue
+            lines.append(f"{role} Python：{details.get('executable') or '未配置'}")
+            modules = details.get("modules") if isinstance(details.get("modules"), dict) else {}
+            for group, items in (modules.get("groups", {}) if isinstance(modules, dict) else {}).items():
+                missing = [name for name, value in items.items() if not value.get("available")]
+                lines.append(f"  {group}: {'可用' if not missing else '缺少 ' + ', '.join(missing)}")
+        lines += ["", "阶段能力:"]
+        lines.extend(f"  {name}: {state}" for name, state in snapshot.stages.items())
+        lines += ["", "说明:", "  模块缺失表示当前所选 Python 无法导入该模块；与 Windows PATH 或 Docker 无关。", "", "Docker 工具链（按能力发现）："]
+        lines.extend(
+            f"  {device}: {status.get('state', 'probe_failed')} · {status.get('version') or '版本未知'} · "
+            f"{status.get('container') or '未发现'} · {status.get('detail', '')}"
+            for device, status in snapshot.toolchains.items()
+        )
         self.command_preview_text.setPlainText("\n".join(lines))
         self._switch_workspace_page(4)
         self._show_toast("环境自检完成")
