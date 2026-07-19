@@ -1,4 +1,4 @@
-# Maix YOLO Converter v0.1.3
+# Maix YOLO Converter v0.1.4
 
 This is the first public prerelease of the MaixCAM / MaixCAM2 YOLO desktop
 workflow.
@@ -6,6 +6,10 @@ workflow.
 This update validates all task-specific Python modules, loads PT metadata in
 the configured conversion Python, includes dill checkpoint compatibility, and
 reuses newer MaixCAM/MaixCAM2 toolchains after capability verification.
+
+It also discovers arbitrary Pulsar2/tpu-mlir container names by command
+capability, supports newer Pulsar2 releases without requiring a fixed 7.0
+version, and queues required-action dialogs so they appear promptly.
 
 ## Before installing
 

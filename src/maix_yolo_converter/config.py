@@ -16,7 +16,7 @@ Backend = Literal["auto", "native", "docker"]
 ThemeMode = Literal["night", "day"]
 SUPPORTED_YOLO_TYPES: list[YoloType] = ["yolov5", "yolov8", "yolo11", "yolo26"]
 ULTRALYTICS_YOLO_TYPES: set[YoloType] = {"yolov8", "yolo11", "yolo26"}
-CURRENT_SETTINGS_VERSION = 18
+CURRENT_SETTINGS_VERSION = 19
 OLD_DEFAULT_CLIP_MODEL = "openai/clip-vit-base-patch32"
 DEFAULT_CLIP_MODEL = "laion/CLIP-ViT-B-32-laion2B-s34B-b79K"
 
@@ -323,6 +323,12 @@ def _migrate_settings_data(data: dict[str, Any], project_root: Path | None = Non
         data["settings_version"] = CURRENT_SETTINGS_VERSION
         changed = True
     if version < 18:
+        data.setdefault("toolchain_validations", {})
+        data["settings_version"] = CURRENT_SETTINGS_VERSION
+        changed = True
+    if version < 19:
+        # v19 records capability evidence and actual adopted image/container in
+        # toolchain_validations; old validation entries remain readable.
         data.setdefault("toolchain_validations", {})
         data["settings_version"] = CURRENT_SETTINGS_VERSION
         changed = True

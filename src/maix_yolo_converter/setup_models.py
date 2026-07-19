@@ -42,6 +42,11 @@ class ToolchainStatus:
     compatibility: str = ""
     validated_at: str = ""
     fingerprint: str = ""
+    state: str = "missing"
+    mount_safe: bool = False
+    mount_detail: str = ""
+    evidence: tuple[str, ...] = ()
+    executable: str = ""
 
 
 @dataclass(frozen=True)
@@ -95,11 +100,13 @@ class ToolchainManifest:
 @dataclass(frozen=True)
 class SetupPlanItem:
     device: Device
-    action: Literal["reuse", "pull", "download", "import"]
+    action: Literal["reuse", "create", "pull", "download", "import"]
     description: str
     download_bytes: int
     expanded_bytes: int
     container: str
+    source_container: str = ""
+    source_image: str = ""
 
 
 @dataclass(frozen=True)

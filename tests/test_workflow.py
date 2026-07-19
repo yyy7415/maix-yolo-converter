@@ -264,6 +264,26 @@ def test_preflight_blocks_missing_auto_backend_before_commands(tmp_path: Path, m
     assert any("Docker 容器不存在" in error for error in result.errors)
 
 
+def test_preflight_uses_unified_adopted_container_mapping(tmp_path: Path, monkeypatch):
+    model = tmp_path / "model.onnx"; model.write_bytes(b"x")
+    calib = tmp_path / "calib"; calib.mkdir(); (calib / "sample.jpg").write_bytes(b"x")
+    seen = []
+    monkeypatch.setattr(workflow, "check_toolchain_commands", lambda: {
+        "model_transform.py": "MISSING", "run_calibration.py": "MISSING",
+        "model_deploy.py": "MISSING", "pulsar2": "MISSING",
+    })
+    monkeypatch.setattr(workflow, "docker_container", lambda name: seen.append(name) or DockerContainer("id", name, "pulsar2:8", "Up"))
+    monkeypatch.setattr(workflow, "docker_bind_mounts", lambda _name: [])
+    monkeypatch.setattr(workflow, "docker_exec_check", lambda _name, _commands: {"pulsar2": "/opt/pulsar2/pulsar2"})
+    settings = AppSettings(
+        maixcam2_backend="docker", maixcam2_docker_container="legacy-default",
+        toolchain_containers={"MaixCAM": "tpu", "MaixCAM2": "adopted-pulsar"},
+    )
+    result = preflight_conversion(ConversionRequest(model, "MaixCAM2", "yolov8", 640, 480, "cat", calib_dir=calib), settings)
+    assert result.backend == "docker"
+    assert seen == ["adopted-pulsar"]
+
+
 def test_preflight_blocks_empty_calibration_directory(tmp_path: Path, monkeypatch):
     model = tmp_path / "model.onnx"
     model.write_bytes(b"x")

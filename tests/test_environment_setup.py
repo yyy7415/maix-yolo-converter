@@ -2,12 +2,14 @@ from __future__ import annotations
 
 from pathlib import Path
 import hashlib
+from dataclasses import replace
 
 import os
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication
+from PySide6.QtTest import QTest
 
 from maix_yolo_converter.config import AppSettings, load_runtime_settings, load_settings
 from maix_yolo_converter.setup_models import EnvironmentSnapshot, PythonCandidate, ToolchainStatus
@@ -35,7 +37,7 @@ def test_v16_to_v18_adds_portable_setup_fields(tmp_path: Path, monkeypatch):
     path = tmp_path / "settings.yaml"
     path.write_text("settings_version: 16\npython_executable: Z:\\missing\\python.exe\ndata_root: maix_yolo_data\n", encoding="utf-8")
     settings = load_settings(path)
-    assert settings.settings_version == 18
+    assert settings.settings_version == 19
     assert settings.python_executable == ""
     assert settings.conversion_python_executable == ""
     assert settings.environment_setup_completed is False
@@ -48,7 +50,7 @@ def test_v17_to_v18_adds_toolchain_validation_records(tmp_path: Path):
     path = tmp_path / "settings.yaml"
     path.write_text("settings_version: 17\ntoolchain_versions:\n  MaixCAM: custom\n", encoding="utf-8")
     settings = load_settings(path)
-    assert settings.settings_version == 18
+    assert settings.settings_version == 19
     assert settings.toolchain_versions["MaixCAM"] == "custom"
     assert settings.toolchain_validations == {}
 
@@ -63,7 +65,7 @@ def test_v17_to_v18_preserves_custom_conversion_templates(tmp_path: Path):
         encoding="utf-8",
     )
     settings = load_settings(path)
-    assert settings.settings_version == 18
+    assert settings.settings_version == 19
     assert settings.templates.pt_export_ultralytics == "custom-export {input_model}"
     assert settings.templates.maixcam_docker == "custom-converter {docker_onnx_path}"
 
@@ -79,7 +81,7 @@ def test_runtime_settings_move_under_selected_data_root(tmp_path: Path, monkeypa
     settings, path = load_runtime_settings(project)
     assert path == data_root / "config" / "settings.yaml"
     assert path.is_file()
-    assert settings.settings_version == 18
+    assert settings.settings_version == 19
     assert settings.theme_mode == "day"
 
 
@@ -112,6 +114,24 @@ def test_plan_reuses_existing_container_without_download(tmp_path: Path, monkeyp
     service = ToolchainSetupService(layout, AppSettings(data_root=str(layout.root)))
     plan = service.build_plan(("MaixCAM",), _snapshot(layout, maixcam=True))
     assert plan.items[0].action == "reuse"
+    assert plan.total_download_bytes == 0
+
+
+def test_plan_uses_local_image_for_compatible_unmanaged_container(tmp_path: Path):
+    layout = ProjectStorageLayout.from_project(tmp_path).ensure()
+    service = ToolchainSetupService(layout, AppSettings(data_root=str(layout.root)))
+    snapshot = _snapshot(layout, maixcam2=False)
+    from maix_yolo_converter.setup_models import ToolchainStatus
+    snapshot = replace(snapshot, toolchains={
+        "MaixCAM": snapshot.toolchains["MaixCAM"],
+        "MaixCAM2": ToolchainStatus(
+            "MaixCAM2", False, "docker", "Pulsar2 7.0", "objective_poitra", "pulsar2:7.0",
+            "发现兼容容器", "compatible", state="compatible", mount_safe=False,
+        ),
+    })
+    plan = service.build_plan(("MaixCAM2",), snapshot)
+    assert plan.items[0].action == "create"
+    assert plan.items[0].source_image == "pulsar2:7.0"
     assert plan.total_download_bytes == 0
 
 
@@ -170,4 +190,23 @@ def test_setup_dialog_has_no_default_device_and_four_steps(tmp_path: Path, monke
     assert not dialog.maixcam_check.isChecked()
     assert not dialog.maixcam2_check.isChecked()
     assert dialog.width() >= 820 and dialog.height() >= 620
+    dialog.close()
+
+
+def test_setup_dialog_paints_before_environment_probe_starts(tmp_path: Path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    layout = ProjectStorageLayout.from_project(tmp_path).ensure()
+    observed = []
+
+    def record_probe(self):
+        observed.append((self.isVisible(), self.probe_summary.toPlainText()))
+
+    from maix_yolo_converter.presentation.setup_wizard import EnvironmentSetupDialog
+    monkeypatch.setattr(EnvironmentSetupDialog, "_start_probe", record_probe)
+    dialog = EnvironmentSetupDialog(layout, AppSettings(data_root=str(layout.root)), layout.settings_file)
+    dialog.open()
+    assert dialog.isVisible()
+    QTest.qWait(30); app.processEvents()
+    assert observed and observed[0][0]
+    assert "正在检测" in observed[0][1]
     dialog.close()

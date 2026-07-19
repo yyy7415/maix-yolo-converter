@@ -40,3 +40,32 @@ def test_newer_tool_without_required_interface_is_rejected():
     )))
     assert not result.ready
     assert "target_hardware" in result.detail
+
+
+def test_pulsar2_without_chip_enumeration_is_deferred_to_first_conversion():
+    result = validate_toolchain_container("MaixCAM2", "pulsar-seven", "pulsar2:7.0", _runner((
+        (0, "/opt/pulsar2/pulsar2"), (0, "Pulsar2 version 7.0.0"),
+        (0, "pulsar2 build --target_hardware VALUE --input MODEL --output_dir DIR"),
+    )))
+    assert result.ready
+    assert result.detected_version == "Pulsar2 7.0.0"
+    assert result.capability_state == "first_conversion"
+    assert "首次转换" in result.detail
+
+
+def test_future_pulsar_version_is_not_limited_to_seven():
+    result = validate_toolchain_container("MaixCAM2", "future", "vendor/pulsar:12.4", _runner((
+        (0, "/usr/local/bin/pulsar2"), (0, ""),
+        (0, "build --target_hardware TARGET --input MODEL; AX620E"),
+    )))
+    assert result.ready
+    assert result.detected_version == "Pulsar2 12.4"
+    assert result.capability_state == "verified"
+
+
+def test_maixcam_missing_chip_enumeration_is_not_a_false_negative():
+    result = validate_toolchain_container("MaixCAM", "new-tpu", "vendor/tpu:4", _runner((
+        (0, "tools"), (0, "tpu_mlir 1.40.0"), (0, "--processor PROCESSOR --quantize MODE"),
+    )))
+    assert result.ready
+    assert result.capability_state == "first_conversion"

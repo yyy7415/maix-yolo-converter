@@ -44,7 +44,7 @@ from PySide6.QtWidgets import (
 
 from ..analysis_dependencies import analysis_install_args, check_analysis_dependencies
 from ..config import AppSettings, DEFAULT_MAIXCAM2_DOCKER_TEMPLATE, DEFAULT_MAIXCAM2_TEMPLATE, DEFAULT_MAIXCAM_DOCKER_TEMPLATE, DEFAULT_MAIXCAM_TEMPLATE, DEFAULT_PT_EXPORT_ULTRALYTICS, DEFAULT_PT_EXPORT_YOLOV5, DEFAULT_TRAIN_ULTRALYTICS, DEFAULT_TRAIN_YOLOV5, SUPPORTED_YOLO_TYPES, load_runtime_settings, save_settings
-from ..env_utils import check_docker_toolchains, check_toolchain_commands, choose_backend, list_conda_envs, test_python_environment
+from ..env_utils import check_toolchain_commands, list_conda_envs, test_python_environment
 from ..environment_probe import EnvironmentProbe, environment_ready_for
 from ..mud import parse_labels
 from ..history import HistoryRecord, HistoryRegistry
@@ -72,6 +72,7 @@ from .dataset_merge_dialog import DatasetMergeDialog
 from .state import LEGACY_PAGE_ORDER, PAGE_BY_ID, PAGE_DESCRIPTORS, FeatureEntry, PageId
 from .storage_cleanup_dialog import StorageCleanupDialog, format_bytes
 from .setup_wizard import EnvironmentSetupDialog
+from .notifications import DialogPresenter
 from .theme import theme_tokens
 from .widgets import CollapsibleContextPanel, DropLineEdit, NextActionBanner, WrappedLabelController, icon
 from .workers import ConvertWorker, ModelPrepareWorker, ParseWorker, StorageCleanupScanWorker, StorageCleanupWorker, TrainWorker
@@ -130,6 +131,7 @@ class MainWindow(QMainWindow):
         self._close_when_idle = False
         self.environment_dialog: EnvironmentSetupDialog | None = None
         self.environment_snapshot = None
+        self.dialog_presenter = DialogPresenter(self)
         self.setWindowTitle("MaixCAM / MaixCAM2 YOLO 模型转换工作台")
         self.setMinimumSize(1100, 700)
         self.resize(1600, 900)
@@ -161,7 +163,7 @@ class MainWindow(QMainWindow):
         super().showEvent(event)
         if not self._onboarding_scheduled:
             self._onboarding_scheduled = True
-            QTimer.singleShot(700, self._maybe_start_onboarding)
+            QTimer.singleShot(100, self._maybe_start_onboarding)
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802
         return QSize(1100, 700)
@@ -535,11 +537,28 @@ class MainWindow(QMainWindow):
         if self.environment_dialog is not None and self.environment_dialog.isVisible():
             self.environment_dialog.raise_(); self.environment_dialog.activateWindow(); return
         self.environment_dialog = EnvironmentSetupDialog(
-            self.storage_layout, self.settings, self.settings_path, self,
+            self.storage_layout, self.settings, self.settings_path, self, self.dialog_presenter,
         )
         self.environment_dialog.setupCompleted.connect(self._environment_setup_completed)
+        self.environment_dialog.probeCompleted.connect(self._environment_probe_updated)
         self.environment_dialog.finished.connect(self._environment_dialog_closed)
+        self.environment_dialog.open()
         self.environment_dialog.show()
+        self.environment_dialog.raise_()
+        self.environment_dialog.activateWindow()
+        QTimer.singleShot(0, self._refocus_environment_dialog)
+
+    def _environment_probe_updated(self, snapshot) -> None:
+        self.environment_snapshot = snapshot
+        self._refresh_toolchain_gate()
+
+    def _refocus_environment_dialog(self) -> None:
+        dialog = self.environment_dialog
+        if dialog is None or not dialog.isVisible():
+            return
+        dialog.raise_()
+        dialog.activateWindow()
+        dialog.setFocus(Qt.FocusReason.ActiveWindowFocusReason)
 
     def _environment_setup_completed(self, _result) -> None:
         self.environment_snapshot = EnvironmentProbe(self.storage_layout, self.settings).probe()
@@ -551,6 +570,9 @@ class MainWindow(QMainWindow):
         self._show_toast(detail, tone="success" if ready else "warning")
 
     def _environment_dialog_closed(self, _code: int) -> None:
+        self.dialog_presenter.cancel_prefix("toolchain-candidate:")
+        self.dialog_presenter.cancel("environment-worker-failed")
+        self.dialog_presenter.cancel("toolchain-setup-failed")
         dialog = self.environment_dialog
         self.environment_dialog = None
         if dialog is not None:
@@ -584,11 +606,24 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "toolchain_gate") or not hasattr(self, "device_combo"):
             return
         device = self.device_combo.currentText()
-        ready = device in self.settings.prepared_devices
+        status = self.environment_snapshot.toolchains.get(device) if self.environment_snapshot else None
+        ready = device in self.settings.prepared_devices and (status is None or status.ready)
         if ready:
-            version = self.settings.toolchain_versions.get(device, "已验证")
+            version = (status.version if status else "") or self.settings.toolchain_versions.get(device, "已验证")
             self.toolchain_gate.set_action(
                 f"{device} 工具链已就绪", version, "重新检查环境", "troubleshooting",
+            )
+        elif status and status.state == "compatible":
+            self.toolchain_gate.set_action(
+                f"发现兼容的 {device} 工具链",
+                f"{status.version or '版本未知'} · {status.container} · 待采用",
+                "检查并采用", "troubleshooting",
+            )
+        elif status and status.state == "first_conversion":
+            self.toolchain_gate.set_action(
+                f"{device} 工具链接口兼容",
+                f"{status.version or '版本未知'} · 首次转换时最终验证目标硬件",
+                "重新检查环境", "troubleshooting",
             )
         else:
             self.toolchain_gate.set_action(
@@ -2579,9 +2614,14 @@ class MainWindow(QMainWindow):
         py = self.python_executable_edit.text().strip()
         result = test_python_environment(py)
         tools = check_toolchain_commands()
-        docker_tools = check_docker_toolchains(self.maixcam_container_edit.text().strip() or self.settings.maixcam_docker_container, self.maixcam2_container_edit.text().strip() or self.settings.maixcam2_docker_container)
-        maixcam_backend = choose_backend(self.maixcam_backend_combo.currentText(), "MaixCAM", self.maixcam_container_edit.text().strip() or self.settings.maixcam_docker_container, self.maixcam2_container_edit.text().strip() or self.settings.maixcam2_docker_container)
-        maixcam2_backend = choose_backend(self.maixcam2_backend_combo.currentText(), "MaixCAM2", self.maixcam_container_edit.text().strip() or self.settings.maixcam_docker_container, self.maixcam2_container_edit.text().strip() or self.settings.maixcam2_docker_container)
+        probe_settings = self.settings.model_copy(deep=True)
+        probe_settings.toolchain_containers = {
+            "MaixCAM": self.maixcam_container_edit.text().strip() or self.settings.maixcam_docker_container,
+            "MaixCAM2": self.maixcam2_container_edit.text().strip() or self.settings.maixcam2_docker_container,
+        }
+        probe_settings.maixcam_docker_container = probe_settings.toolchain_containers["MaixCAM"]
+        probe_settings.maixcam2_docker_container = probe_settings.toolchain_containers["MaixCAM2"]
+        snapshot = EnvironmentProbe(self.storage_layout, probe_settings).probe()
         lines = ["当前所选训练/SAM2 Python:"] + [f"  {k}: {v}" for k, v in result.items()]
         conversion = probe_python_modules(self.settings.conversion_python_executable, MODULE_GROUPS)
         lines += ["", f"PT/ONNX 转换 Python: {conversion.executable} {conversion.version}", "模块能力:"]
@@ -2590,8 +2630,9 @@ class MainWindow(QMainWindow):
             lines.append(f"  {group}: {'OK' if not missing else 'MISSING ' + ', '.join(missing)}")
         lines += ["", "说明:", "  Python 模块 MISSING 表示当前所选 Python 无法导入该模块；与 Windows PATH 或 Docker 无关。"]
         lines += ["", "Windows PATH 工具链:"] + [f"  {k}: {v}" for k, v in tools.items()]
-        lines += ["", "Docker 工具链:"] + [f"  {k}: {v}" for k, v in docker_tools.items()]
-        lines += ["", "推荐后端:", f"  MaixCAM: {maixcam_backend}", f"  MaixCAM2: {maixcam2_backend}"]
+        lines += ["", "Docker 工具链（按能力发现）:"]
+        for device, status in snapshot.toolchains.items():
+            lines.append(f"  {device}: {status.state} · {status.version or '版本未知'} · {status.container or '未发现'} · {status.detail}")
         self.command_preview_text.setPlainText("\n".join(lines))
         self._switch_workspace_page(4)
         self._show_toast("环境自检完成")
@@ -3332,15 +3373,16 @@ class MainWindow(QMainWindow):
         self._append_log(f"\n[解析失败] {message}\n")
         self._show_toast("解析失败，详情见任务日志")
         self._switch_workspace_page(5)
-        if "修复项目转换环境" in message:
-            box = QMessageBox(self)
-            box.setWindowTitle("PT 解析环境不完整")
-            box.setText(message)
-            repair = box.addButton("打开环境准备", QMessageBox.ButtonRole.AcceptRole)
-            box.addButton(QMessageBox.StandardButton.Close)
-            box.exec()
-            if box.clickedButton() is repair:
-                self._open_environment_setup()
+        repairable = "修复项目转换环境" in message or "缺少" in message
+        self.dialog_presenter.present(
+            "pt-parse-failed:" + ("repair" if repairable else "load"),
+            "PT 解析环境不完整" if repairable else "模型解析失败",
+            message,
+            level="critical" if not repairable else "warning",
+            action_text="打开环境准备" if repairable else "",
+            on_action=self._open_environment_setup if repairable else None,
+            is_stale=lambda: not self.isVisible(),
+        )
 
     def _apply_onnx_info(self, info: OnnxInfo) -> None:
         self.current_onnx_info = info; self.current_pt_info = None
@@ -3648,6 +3690,11 @@ class MainWindow(QMainWindow):
             self.command_preview_text.setPlainText(f"转换前检查失败：\n- {exc}")
             self._switch_workspace_page(4)
             self._show_toast("转换前检查失败")
+            self.dialog_presenter.present(
+                "conversion-preflight-exception", "转换前检查失败", str(exc),
+                level="critical", action_text="打开环境准备", on_action=self._open_environment_setup,
+                is_stale=lambda: not self.isVisible(),
+            )
 
     def _preview_training_command(self) -> None:
         try:
@@ -3867,11 +3914,12 @@ class MainWindow(QMainWindow):
     def _start_conversion(self) -> None:
         device = self.device_combo.currentText()
         if device not in self.settings.prepared_devices:
-            QMessageBox.information(
-                self, "需要准备设备工具链",
-                f"{device} 工具链尚未验证。将打开环境向导；只会准备你选择的设备，不会自动下载另一套工具链。",
+            self.dialog_presenter.present(
+                f"device-toolchain-required:{device}", "需要准备设备工具链",
+                f"{device} 工具链尚未采用并验证。环境向导只处理所选设备；已有兼容版本可直接复用。",
+                level="information", action_text="打开环境准备", on_action=self._open_environment_setup,
+                is_stale=lambda: not self.isVisible(),
             )
-            self._open_environment_setup()
             return
         try:
             request = self._build_request()
@@ -3885,6 +3933,12 @@ class MainWindow(QMainWindow):
             self._switch_workspace_page(4)
         if blocking:
             self._show_toast("转换前检查未通过")
+            self.dialog_presenter.present(
+                f"conversion-preflight-blocked:{device}", "转换前检查未通过",
+                "\n".join(f"• {item}" for item in blocking),
+                level="warning", action_text="检查设备环境", on_action=self._open_environment_setup,
+                is_stale=lambda: not self.isVisible(),
+            )
             return
         if risks:
             answer = QMessageBox.warning(
@@ -3929,6 +3983,12 @@ class MainWindow(QMainWindow):
         self._append_log(f"\n失败：{message}\n"); self.statusBar().showMessage("转换失败")
         self._show_toast("转换失败，详情见日志")
         self._refresh_conversion_next_action()
+        self.dialog_presenter.present(
+            "conversion-task-failed", "设备模型转换失败",
+            message + "\n\n详细命令输出已保留在任务日志中。",
+            level="critical", action_text="检查设备环境", on_action=self._open_environment_setup,
+            is_stale=lambda: not self.isVisible(),
+        )
 
     def _cancel_task(self) -> None:
         self.service.cancel(); self.cancel_btn.setEnabled(False); self._set_stage("已请求取消"); self._append_log("\n正在取消任务...\n")

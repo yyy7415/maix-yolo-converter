@@ -2,6 +2,19 @@
 
 All notable changes are documented in this file.
 
+## [0.1.4] - 2026-07-19
+
+### Fixed
+
+- Discover MaixCAM and MaixCAM2 Docker toolchains by executable capability
+  rather than fixed container names or a hard-coded Pulsar2 version.
+- Accept newer Pulsar2 releases, including versions whose help output does not
+  enumerate AX620E; perform final target validation during the first build.
+- Persist the adopted container, actual tool version, executable path and
+  capability evidence for subsequent conversions.
+- Queue required-action dialogs on the GUI thread, restore/activate the window,
+  render the environment dialog before probing, and coalesce duplicate errors.
+
 ## [0.1.3] - 2026-07-18
 
 ### Fixed
@@ -41,6 +54,7 @@ All notable changes are documented in this file.
 - Lightweight Windows installer and reproducible GitHub release workflow.
 
 [0.1.3]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.1.3
+[0.1.4]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.1.4
 [0.1.2]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.1.2
 [0.1.1]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.1.1
 [0.1.0]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.1.0

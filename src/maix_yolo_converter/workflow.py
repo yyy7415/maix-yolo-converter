@@ -161,8 +161,8 @@ def build_variables(
         "maixcam_backend": maixcam_backend,
         "maixcam2_backend": maixcam2_backend,
         "device_backend": device_backend,
-        "maixcam_docker_container": settings.maixcam_docker_container,
-        "maixcam2_docker_container": settings.maixcam2_docker_container,
+        "maixcam_docker_container": settings.toolchain_containers.get("MaixCAM") or settings.maixcam_docker_container,
+        "maixcam2_docker_container": settings.toolchain_containers.get("MaixCAM2") or settings.maixcam2_docker_container,
         "pulsar2_cmd": settings.maixcam2_docker_pulsar2_cmd,
         "docker_workdir": docker_workdir,
         "docker_output_dir": docker_workdir,
@@ -276,7 +276,7 @@ def preflight_conversion(request: ConversionRequest, settings: AppSettings, auto
             return ConversionPreflightResult(None, errors, notices, warnings)
         return ConversionPreflightResult("native", errors, notices, warnings)
 
-    container_name = settings.maixcam2_docker_container if request.device == "MaixCAM2" else settings.maixcam_docker_container
+    container_name = docker_container_for_request(request, settings)
     base = settings.maixcam2_docker_workdir if request.device == "MaixCAM2" else settings.maixcam_docker_workdir
     workdir = f"{base.rstrip('/')}/maix_yolo_converter"
     current = docker_container(container_name)
@@ -315,6 +315,9 @@ def resolve_test_image(request: ConversionRequest, settings: AppSettings) -> Pat
 
 
 def docker_container_for_request(request: ConversionRequest, settings: AppSettings) -> str:
+    adopted = str(settings.toolchain_containers.get(request.device) or "").strip()
+    if adopted:
+        return adopted
     return settings.maixcam2_docker_container if request.device == "MaixCAM2" else settings.maixcam_docker_container
 
 

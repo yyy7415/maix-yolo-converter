@@ -257,6 +257,15 @@ def check_docker_toolchains(maixcam_container: str = "maix-yolo-maixcam-v3-2", m
     if result[f"container:{maixcam2_container}"] == "RUNNING":
         for cmd, status in docker_exec_check(maixcam2_container, ["pulsar2"]).items():
             result[f"{maixcam2_container}:{cmd}"] = status
+    # Keep the legacy keys for diagnostics compatibility, but also expose all
+    # running containers so callers can discover arbitrary user-chosen names.
+    for container in containers:
+        if not container.running or container.name in {maixcam_container, maixcam2_container}:
+            continue
+        for cmd, status in docker_exec_check(
+            container.name, ["model_transform.py", "run_calibration.py", "model_deploy.py", "pulsar2"],
+        ).items():
+            result[f"{container.name}:{cmd}"] = status
     return result
 
 
@@ -271,9 +280,26 @@ def docker_toolchain_available(device: str, maixcam_container: str = "maix-yolo-
     checks = check_docker_toolchains(maixcam_container, maixcam2_container)
     if device == "MaixCAM2":
         value = checks.get(f"{maixcam2_container}:pulsar2", "")
-        return bool(value and not value.startswith(("MISSING", "ERROR")))
+        if value and not value.startswith(("MISSING", "ERROR")):
+            return True
+        containers = list_docker_containers()
+        return any(
+            container.running and (
+                status := docker_exec_check(container.name, ["pulsar2"]).get("pulsar2", "")
+            ) and not status.startswith(("MISSING", "ERROR"))
+            for container in containers
+        )
     needed = [f"{maixcam_container}:model_transform.py", f"{maixcam_container}:run_calibration.py", f"{maixcam_container}:model_deploy.py"]
-    return all(checks.get(key, "").startswith("/") or checks.get(key, "") == "OK" for key in needed)
+    if all(checks.get(key, "").startswith("/") or checks.get(key, "") == "OK" for key in needed):
+        return True
+    containers = list_docker_containers()
+    for container in containers:
+        if not container.running:
+            continue
+        statuses = docker_exec_check(container.name, ["model_transform.py", "run_calibration.py", "model_deploy.py"])
+        if all(value.startswith("/") or value == "OK" for value in statuses.values()):
+            return True
+    return False
 
 
 def choose_backend(preference: str, device: str, maixcam_container: str = "maix-yolo-maixcam-v3-2", maixcam2_container: str = "maix-yolo-maixcam2-v6-0") -> str:

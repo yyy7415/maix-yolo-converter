@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QThread, QUrl, Signal, Slot, Qt
+from PySide6.QtCore import QObject, QThread, QTimer, QUrl, Signal, Slot, Qt
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -28,6 +28,7 @@ from ..python_environment import PYTHON_INSTALL_GUIDE, PythonEnvironmentService,
 from ..setup_models import EnvironmentSnapshot, SetupCancellationToken, SetupPlan, SetupProgress
 from ..storage import ProjectStorageLayout
 from ..toolchain_setup import ToolchainManifestRegistry, ToolchainSetupService
+from .notifications import DialogPresenter
 
 
 DOCKER_INSTALL_GUIDE = "https://docs.docker.com/desktop/setup/install/windows-install/"
@@ -96,6 +97,7 @@ class ToolchainSetupWorker(QObject):
 
 class EnvironmentSetupDialog(QDialog):
     setupCompleted = Signal(object)
+    probeCompleted = Signal(object)
 
     def __init__(
         self,
@@ -103,6 +105,7 @@ class EnvironmentSetupDialog(QDialog):
         settings: AppSettings,
         settings_path: Path,
         parent: QWidget | None = None,
+        presenter: DialogPresenter | None = None,
     ) -> None:
         super().__init__(parent)
         self.layout = layout
@@ -116,6 +119,9 @@ class EnvironmentSetupDialog(QDialog):
         self.offline_packages: dict[Device, Path] = {}
         self.thread: QThread | None = None
         self.worker: QObject | None = None
+        self.presenter = presenter
+        self._probe_scheduled = False
+        self._announced_candidates: set[str] = set()
         self.setWindowTitle("环境准备向导")
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         self.setMinimumSize(820, 620)
@@ -225,8 +231,10 @@ class EnvironmentSetupDialog(QDialog):
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
-        if self.snapshot is None and not self.is_busy:
-            self._start_probe()
+        if self.snapshot is None and not self.is_busy and not self._probe_scheduled:
+            self._probe_scheduled = True
+            self.probe_summary.setPlainText("正在检测，请稍候...")
+            QTimer.singleShot(0, self._start_probe)
 
     def _set_step(self, index: int) -> None:
         self.stack.setCurrentIndex(index)
@@ -237,6 +245,7 @@ class EnvironmentSetupDialog(QDialog):
         self.next_btn.setEnabled(index != 2 or not self.is_busy)
 
     def _start_probe(self) -> None:
+        self._probe_scheduled = False
         if self.is_busy:
             return
         self.probe_summary.setPlainText("正在检测，请稍候...")
@@ -244,6 +253,7 @@ class EnvironmentSetupDialog(QDialog):
 
     def _probe_finished(self, snapshot: EnvironmentSnapshot) -> None:
         self.snapshot = snapshot
+        self.probeCompleted.emit(snapshot)
         python = snapshot.python
         lines = [
             f"Windows：{snapshot.windows_version}",
@@ -259,7 +269,20 @@ class EnvironmentSetupDialog(QDialog):
         ]
         for device in ("MaixCAM", "MaixCAM2"):
             status = snapshot.toolchains[device]
-            lines.append(f"{device}：{'已就绪' if status.ready else '待准备'} {status.container} {status.version} {status.detail}".strip())
+            unselected = self.settings.preferred_device in {"MaixCAM", "MaixCAM2"} and self.settings.preferred_device != device
+            label = {
+                "verified": "已验证可用",
+                "first_conversion": "兼容，首次转换时最终验证",
+                "compatible": "兼容，待采用",
+                "unselected": "未选择，不影响当前任务",
+                "unsupported": "不兼容",
+                "missing": "未准备",
+            }.get(status.state, "已就绪" if status.ready else "待准备")
+            if unselected:
+                label = "未选择，不影响当前任务"
+            lines.append(f"{device}：{label} {status.container} {status.version} {status.detail}".strip())
+            if not unselected and status.state == "compatible" and status.container:
+                self._announce_candidate(device, status)
         lines.extend(("", "分阶段能力：", *(f"- {name}：{state}" for name, state in snapshot.stage_status.items())))
         if snapshot.runtime_modules is not None:
             lines.append("")
@@ -281,6 +304,33 @@ class EnvironmentSetupDialog(QDialog):
         self.probe_summary.setPlainText("\n".join(lines))
         self._finish_worker()
         self._set_step(0)
+
+    def _announce_candidate(self, device: Device, status) -> None:
+        key = f"toolchain-candidate:{device}:{status.fingerprint or status.container}"
+        if key in self._announced_candidates:
+            return
+        self._announced_candidates.add(key)
+        if self.presenter is None:
+            return
+        action = "直接采用现有容器" if status.mount_safe else "使用本地镜像创建应用专用容器"
+        self.presenter.present(
+            key,
+            f"发现兼容的 {device} 工具链",
+            f"容器：{status.container}\n镜像：{status.image}\n版本：{status.version or '版本未知'}\n"
+            f"状态：{status.detail}\n\n下一步可选择“{action}”；不会重新下载镜像或修改原容器。",
+            level="information",
+            action_text="转到设备选择",
+            on_action=lambda d=device: self._focus_candidate(d),
+            is_stale=lambda: not self.isVisible(),
+        )
+
+    def _focus_candidate(self, device: Device) -> None:
+        if not self.isVisible():
+            return
+        (self.maixcam_check if device == "MaixCAM" else self.maixcam2_check).setChecked(True)
+        self._set_step(1)
+        self.raise_()
+        self.activateWindow()
 
     def _choose_python(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "选择 64 位 Python 3.10+", "", "python.exe (python.exe);;所有文件 (*)")
@@ -386,6 +436,12 @@ class EnvironmentSetupDialog(QDialog):
             self.result_title.setText("环境准备未完成")
             self.result_text.setPlainText(result.error + (f"\n日志：{result.log_path}" if result.log_path else ""))
             self._set_step(3)
+            if self.presenter is not None:
+                self.presenter.present(
+                    "toolchain-setup-failed", "设备工具链准备失败", result.error,
+                    level="critical", action_text="返回设备选择", on_action=lambda: self._set_step(1),
+                    is_stale=lambda: not self.isVisible(),
+                )
             return
         selected = self._selected_devices()
         self.settings.preferred_device = selected[0] if len(selected) == 1 else self.settings.preferred_device
@@ -488,3 +544,9 @@ class EnvironmentSetupDialog(QDialog):
         self.result_title.setText("环境准备失败")
         self.result_text.setPlainText(message + "\n\n已下载缓存会保留以便重试；不会删除既有镜像、容器或用户文件。")
         self._set_step(3)
+        if self.presenter is not None:
+            self.presenter.present(
+                "environment-worker-failed", "环境检测或准备失败", message,
+                level="critical", action_text="重新检测", on_action=self._start_probe,
+                is_stale=lambda: not self.isVisible(),
+            )

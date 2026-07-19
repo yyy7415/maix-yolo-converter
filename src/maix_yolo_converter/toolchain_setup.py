@@ -29,6 +29,7 @@ from .setup_models import (
 from .storage import ProjectStorageLayout
 from .python_compat import PYTHON_REQUIREMENT_LABEL
 from .toolchain_validation import validate_toolchain_container
+from .toolchain_discovery import ToolchainDiscoveryService
 
 
 class ToolchainManifestRegistry:
@@ -105,6 +106,18 @@ class ToolchainSetupService:
             current = snapshot.toolchains.get(device)
             if current and current.ready:
                 item = SetupPlanItem(device, "reuse", f"复用已验证容器 {current.container}", 0, 0, current.container)
+            elif current and current.state == "compatible" and current.container:
+                if current.mount_safe:
+                    item = SetupPlanItem(
+                        device, "reuse", f"采用兼容容器 {current.container}（{current.version}）",
+                        0, 0, current.container, current.container, current.image,
+                    )
+                else:
+                    item = SetupPlanItem(
+                        device, "create",
+                        f"使用本地镜像 {current.image} 创建安全的应用专用容器（不下载、不修改原容器）",
+                        0, 0, manifest.container_name, current.container, current.image,
+                    )
             else:
                 action = "pull" if device == "MaixCAM" else "download"
                 item = SetupPlanItem(
@@ -144,19 +157,37 @@ class ToolchainSetupService:
             device, result.ready, "docker", result.detected_version, container, image,
             result.detail, result.compatibility,
             time.strftime("%Y-%m-%dT%H:%M:%S%z") if result.ready else "", result.fingerprint,
+            result.capability_state, False, "", result.evidence, result.executable,
         )
 
-    def adopt_container(self, device: Device, container: str) -> ToolchainStatus:
-        status = self.validate_container(device, container)
+    def adopt_container(self, device: Device, container: str, image: str = "") -> ToolchainStatus:
+        report = ToolchainDiscoveryService(self.layout, self.settings).discover(device)
+        if report.candidate and report.candidate.container == container:
+            status = ToolchainDiscoveryService(self.layout, self.settings).to_status(report)
+            validation = report.candidate.validation
+            status = replace(
+                status, ready=validation.ready, state=validation.capability_state,
+                detail=validation.detail,
+                validated_at=time.strftime("%Y-%m-%dT%H:%M:%S%z") if validation.ready else "",
+            )
+        else:
+            status = self.validate_container(device, container, image)
         if not status.ready:
             raise RuntimeError(f"容器 {container} 不具备 {device} 所需工具：{status.detail}")
+        if not status.mount_safe:
+            raise RuntimeError(
+                f"容器 {container} 的工作区挂载不符合应用数据目录策略：{status.mount_detail or '缺少安全挂载'}。"
+                "请使用本地镜像创建应用专用容器。"
+            )
         self.settings.toolchain_containers[device] = container
         self.settings.toolchain_versions[device] = status.version
         validations = dict(self.settings.toolchain_validations)
         validations[device] = {
-            "container": container, "version": status.version,
+            "container": container, "image": status.image, "version": status.version,
             "compatibility": status.compatibility, "validated_at": status.validated_at,
-            "fingerprint": status.fingerprint,
+            "fingerprint": status.fingerprint, "capability_state": status.state,
+            "mount_safe": status.mount_safe, "mount_detail": status.mount_detail,
+            "evidence": list(status.evidence), "executable": status.executable,
         }
         self.settings.toolchain_validations = validations
         if device == "MaixCAM":
@@ -165,6 +196,8 @@ class ToolchainSetupService:
         else:
             self.settings.maixcam2_docker_container = container
             self.settings.maixcam2_backend = "docker"
+            if status.executable:
+                self.settings.maixcam2_docker_pulsar2_cmd = status.executable
         return status
 
     def prepare(
@@ -194,22 +227,23 @@ class ToolchainSetupService:
         try:
             for item in plan.items:
                 token.check()
-                current = EnvironmentProbe(self.layout, self.settings).probe().toolchains.get(item.device)
-                if item.action == "reuse" and current and current.ready:
-                    statuses[item.device] = self.adopt_container(item.device, current.container)
-                    progress(SetupProgress("verify", f"已复用 {current.container}", item.device))
+                if item.action == "reuse":
+                    statuses[item.device] = self.adopt_container(item.device, item.container, item.source_image)
+                    progress(SetupProgress("verify", f"已复用 {item.container}", item.device))
                     continue
                 manifest = self.registry.get(item.device)
                 progress(SetupProgress("docker", f"正在准备 {manifest.version}", item.device))
                 package = offline_packages.get(item.device)
-                if item.device == "MaixCAM":
+                if item.action == "create":
+                    self._create_from_local_image(item, manifest, token, emit_log, created)
+                elif item.device == "MaixCAM":
                     self._prepare_maixcam(manifest, token, progress, emit_log, package, created)
                 else:
                     self._prepare_maixcam2(manifest, token, progress, emit_log, package, created)
                 status = self.validate_container(item.device, manifest.container_name)
                 if not status.ready:
                     raise RuntimeError(f"{item.device} 工具链验证失败：{status.detail}")
-                statuses[item.device] = self.adopt_container(item.device, manifest.container_name)
+                statuses[item.device] = self.adopt_container(item.device, manifest.container_name, item.source_image or manifest.image)
                 progress(SetupProgress("verify", f"{item.device} 命令级验证通过", item.device))
             prepared = tuple(item.device for item in plan.items)
             self.settings.prepared_devices = list(dict.fromkeys([*self.settings.prepared_devices, *prepared]))
@@ -237,6 +271,24 @@ class ToolchainSetupService:
             return SetupResult(False, (), statuses, log_path, error=str(exc))
         finally:
             self._active_process = None
+
+    def _create_from_local_image(
+        self, item: SetupPlanItem, manifest: ToolchainManifest, token: SetupCancellationToken,
+        log: Callable[[str], None], created: list[str],
+    ) -> None:
+        if not item.source_image or not self._image_exists(item.source_image):
+            raise RuntimeError(f"本地镜像不存在：{item.source_image or '未记录'}")
+        self._replace_incomplete_container(manifest.container_name, created, token, log)
+        mount_name = "tpu_mlir" if item.device == "MaixCAM" else "pulsar2"
+        mount = self.layout.docker_workspace / mount_name
+        mount.mkdir(parents=True, exist_ok=True)
+        self._run([
+            "docker", "create", "--name", manifest.container_name,
+            "--mount", f"type=bind,source={mount},target={manifest.mount_target}",
+            item.source_image, "bash", "-lc", "sleep infinity",
+        ], token, log)
+        created.append(manifest.container_name)
+        self._run(["docker", "start", manifest.container_name], token, log)
 
     def _prepare_maixcam(
         self, manifest: ToolchainManifest, token: SetupCancellationToken,

@@ -1,5 +1,5 @@
 # Path-free distribution defaults. Runtime settings are written to <data_root>/config/settings.yaml.
-settings_version: 18
+settings_version: 19
 data_root: maix_yolo_data
 theme_mode: night
 python_executable: ''

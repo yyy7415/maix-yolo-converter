@@ -51,15 +51,15 @@
 
 1. 安装 [64 位 Python 3.10 或更高版本](https://www.python.org/downloads/windows/)，安装时建议勾选 `Add python.exe to PATH`。本版 CI 完整验证 Python 3.10–3.14。
 2. 安装 [Docker Desktop for Windows](https://docs.docker.com/desktop/setup/install/windows-install/) 并启用 [WSL2](https://learn.microsoft.com/windows/wsl/install/)。应用不会静默运行管理员安装器。
-3. 从 GitHub Releases 下载 `MaixYoloConverter-Setup-0.1.3.exe` 和同名 `.sha256`，校验后安装到非系统盘。安装器会阻止系统盘目标。
+3. 从 GitHub Releases 下载 `MaixYoloConverter-Setup-0.1.4.exe` 和同名 `.sha256`，校验后安装到非系统盘。安装器会阻止系统盘目标。
 4. 启动器优先复用依赖完整的 64 位 Python 3.10+ 或 Conda 环境；仅在现有环境缺包时，经用户确认后创建 `<data_root>\envs\converter`。CUDA 环境可同时作为默认训练和 SAM2 Python。
 5. 在环境向导中选择设备并确认大文件下载。Docker 大文件仍在 C 盘时，向导会先要求迁移 Docker disk image。
 
-`v0.1.3` 安装包尚未使用可信 Authenticode 证书签名，Windows SmartScreen 可能显示警告。只从本仓库 Releases 下载，并执行：
+`v0.1.4` 安装包尚未使用可信 Authenticode 证书签名，Windows SmartScreen 可能显示警告。只从本仓库 Releases 下载，并执行：
 
 ```powershell
-Get-FileHash .\MaixYoloConverter-Setup-0.1.3.exe -Algorithm SHA256
-Get-Content .\MaixYoloConverter-Setup-0.1.3.exe.sha256
+Get-FileHash .\MaixYoloConverter-Setup-0.1.4.exe -Algorithm SHA256
+Get-Content .\MaixYoloConverter-Setup-0.1.4.exe.sha256
 ```
 
 两处哈希必须一致。安装包只包含轻量启动器、应用源码和默认配置，不包含 Python、模型、数据集或 Docker 镜像。Windows 安装临时文件、开始菜单快捷方式和卸载注册信息仍可能由系统写入用户配置区。

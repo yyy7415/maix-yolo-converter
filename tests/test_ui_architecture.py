@@ -378,6 +378,20 @@ def test_training_failure_and_cancel_have_terminal_stage(app, tmp_path, monkeypa
     window.close()
 
 
+def test_conversion_worker_failure_uses_prompt_action_dialog(app, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("MAIX_DISABLE_ONBOARDING", "1")
+    from maix_yolo_converter.ui import MainWindow
+
+    window = MainWindow(); window.show(); app.processEvents()
+    window._conversion_failed("pulsar2 build 无法使用 AX620E")
+    QTest.qWait(50); app.processEvents()
+    assert window.dialog_presenter.active_key == "conversion-task-failed"
+    assert window.dialog_presenter._active is not None
+    assert window.dialog_presenter._active[1].isVisible()
+    window.dialog_presenter._active[1].close(); app.processEvents(); window.close()
+
+
 def test_node_recommendation_shows_all_items_and_persistent_markers(app, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     from maix_yolo_converter.ui import MainWindow
