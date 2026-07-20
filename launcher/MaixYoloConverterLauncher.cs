@@ -1,11 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
+using System.Security.Principal;
+using System.Threading.Tasks;
 using Microsoft.Win32;
 
 namespace MaixYoloConverterLauncher
@@ -30,10 +33,25 @@ namespace MaixYoloConverterLauncher
             public string Error = "";
         }
 
+        private sealed class ProbeEvidence
+        {
+            public string Command = "";
+            public int ReturnCode = -1;
+            public int DurationMs;
+            public string Stdout = "";
+            public string Stderr = "";
+            public bool TimedOut;
+            public string Error = "";
+        }
+
         [STAThread]
         private static int Main(string[] args)
         {
             Application.EnableVisualStyles();
+            if (args.Any(x => String.Equals(x, "--deep-probe-helper", StringComparison.OrdinalIgnoreCase)))
+                return RunDeepProbeHelper(args);
+            if (args.Any(x => String.Equals(x, "--deep-probe", StringComparison.OrdinalIgnoreCase)))
+                return RunElevatedDeepProbe(args);
             string exeDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             string projectRoot = FindProjectRoot(exeDir);
             if (projectRoot == null)
@@ -372,6 +390,207 @@ namespace MaixYoloConverterLauncher
                 }
             }
             catch { return null; }
+        }
+
+        private static int RunElevatedDeepProbe(string[] args)
+        {
+            string request = ArgValue(args, "--request");
+            string output = ArgValue(args, "--output");
+            if (String.IsNullOrWhiteSpace(request) || String.IsNullOrWhiteSpace(output)) return 2;
+            var psi = new ProcessStartInfo
+            {
+                FileName = Process.GetCurrentProcess().MainModule.FileName,
+                Arguments = "--deep-probe-helper --request " + Quote(request) + " --output " + Quote(output),
+                UseShellExecute = true,
+                Verb = "runas",
+                WindowStyle = ProcessWindowStyle.Hidden,
+            };
+            try
+            {
+                using (Process child = Process.Start(psi))
+                {
+                    if (!child.WaitForExit(65000))
+                    {
+                        try { child.Kill(); } catch { }
+                        return 1460;
+                    }
+                    return child.ExitCode;
+                }
+            }
+            catch (Win32Exception ex)
+            {
+                return ex.NativeErrorCode == 1223 ? 1223 : 5;
+            }
+            catch { return 1; }
+        }
+
+        private static int RunDeepProbeHelper(string[] args)
+        {
+            string requestPath = ArgValue(args, "--request");
+            string outputPath = ArgValue(args, "--output");
+            if (String.IsNullOrWhiteSpace(requestPath) || String.IsNullOrWhiteSpace(outputPath) || !File.Exists(requestPath)) return 2;
+            try
+            {
+                string request = File.ReadAllText(Path.GetFullPath(requestPath), Encoding.UTF8);
+                string requestId = JsonField(request, "request_id");
+                string nonce = JsonField(request, "nonce");
+                string dataRoot = Path.GetFullPath(JsonField(request, "data_root"));
+                string requestedOutput = Path.GetFullPath(JsonField(request, "output_path"));
+                string fullOutput = Path.GetFullPath(outputPath);
+                if (String.IsNullOrWhiteSpace(requestId) || String.IsNullOrWhiteSpace(nonce)) return 3;
+                if (!String.Equals(requestedOutput, fullOutput, StringComparison.OrdinalIgnoreCase)) return 3;
+                if (IsSystemDrive(dataRoot) || !IsInside(Path.GetFullPath(requestPath), dataRoot) || !IsInside(fullOutput, dataRoot)) return 3;
+                if (HasReparsePoint(Path.GetFullPath(requestPath), dataRoot) || HasReparsePoint(fullOutput, dataRoot)) return 3;
+
+                string startedAt = DateTime.UtcNow.ToString("o");
+                var evidence = new List<ProbeEvidence>();
+                evidence.Add(RunProbe("docker_version", "docker.exe", "version --format \"{{json .}}\"", 12000));
+                evidence.Add(RunProbe("docker_info", "docker.exe", "info --format \"{{json .}}\"", 12000));
+                evidence.Add(RunProbe("docker_context", "docker.exe", "context show", 8000));
+                ProbeEvidence containers = RunProbe("docker_ps", "docker.exe", "ps -a --format \"{{.ID}}|{{.Names}}|{{.Image}}|{{.Status}}\"", 12000);
+                evidence.Add(containers);
+                evidence.Add(RunProbe("docker_images", "docker.exe", "images --format \"{{.ID}}|{{.Repository}}:{{.Tag}}|{{.Size}}\"", 12000));
+                evidence.Add(RunProbe("docker_system_df", "docker.exe", "system df --format \"{{json .}}\"", 12000));
+                evidence.Add(RunProbe("docker_service", "sc.exe", "query com.docker.service", 8000));
+                evidence.Add(RunProbe("wsl_status", "wsl.exe", "--status", 10000));
+                evidence.Add(RunProbe("wsl_list", "wsl.exe", "-l -v", 10000));
+                evidence.Add(RunProbe("windows_feature_wsl", "dism.exe", "/online /English /Get-FeatureInfo /FeatureName:Microsoft-Windows-Subsystem-Linux", 15000));
+                evidence.Add(RunProbe("windows_feature_virtual_machine_platform", "dism.exe", "/online /English /Get-FeatureInfo /FeatureName:VirtualMachinePlatform", 15000));
+                evidence.Add(RunProbe("windows_feature_hyper_v", "dism.exe", "/online /English /Get-FeatureInfo /FeatureName:Microsoft-Hyper-V-All", 15000));
+                evidence.Add(RunProbe(
+                    "system_virtualization", "powershell.exe",
+                    "-NoProfile -NonInteractive -Command \"Get-CimInstance Win32_ComputerSystem | Select-Object HypervisorPresent,Model,Manufacturer | ConvertTo-Json -Compress\"",
+                    12000));
+                evidence.Add(RunProbe(
+                    "nvidia_smi", "nvidia-smi.exe",
+                    "--query-gpu=name,driver_version,memory.total --format=csv,noheader",
+                    12000));
+
+                if (containers.ReturnCode == 0)
+                {
+                    int count = 0;
+                    foreach (string line in containers.Stdout.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        string id = line.Split('|')[0].Trim();
+                        if (!Regex.IsMatch(id, "^[a-fA-F0-9]{12,64}$") || count++ >= 64) continue;
+                        evidence.Add(RunProbe(
+                            "docker_inspect_" + id.Substring(0, Math.Min(12, id.Length)), "docker.exe",
+                            "inspect " + id + " --format \"{{.Id}}|{{.Name}}|{{.Config.Image}}|{{json .Mounts}}|{{json .State}}|{{json .HostConfig.DeviceRequests}}\"",
+                            10000));
+                    }
+                }
+
+                bool elevated = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
+                var json = new StringBuilder();
+                json.Append("{\n  \"request_id\": \"").Append(Json(requestId)).Append("\",");
+                json.Append("\n  \"nonce\": \"").Append(Json(nonce)).Append("\",");
+                json.Append("\n  \"protocol_version\": 1,");
+                json.Append("\n  \"status\": \"available\",");
+                json.Append("\n  \"started_at\": \"").Append(startedAt).Append("\",");
+                json.Append("\n  \"completed_at\": \"").Append(DateTime.UtcNow.ToString("o")).Append("\",");
+                json.Append("\n  \"elevated\": ").Append(elevated ? "true" : "false").Append(',');
+                json.Append("\n  \"uac_result\": \"").Append(elevated ? "accepted" : "not_elevated").Append("\",");
+                json.Append("\n  \"helper_version\": \"0.2.1\",");
+                json.Append("\n  \"permissions\": {\"data_root_exists\": ").Append(Directory.Exists(dataRoot) ? "true" : "false").Append("},");
+                json.Append("\n  \"evidence\": [\n");
+                for (int index = 0; index < evidence.Count; index++)
+                {
+                    ProbeEvidence item = evidence[index];
+                    json.Append("    {\"command\":\"").Append(Json(item.Command))
+                        .Append("\",\"return_code\":").Append(item.ReturnCode)
+                        .Append(",\"duration_ms\":").Append(item.DurationMs)
+                        .Append(",\"stdout\":\"").Append(Json(item.Stdout))
+                        .Append("\",\"stderr\":\"").Append(Json(item.Stderr))
+                        .Append("\",\"timed_out\":").Append(item.TimedOut ? "true" : "false")
+                        .Append(",\"error\":\"").Append(Json(item.Error)).Append("\"}");
+                    json.Append(index + 1 == evidence.Count ? "\n" : ",\n");
+                }
+                json.Append("  ],\n  \"issues\": []\n}\n");
+                Directory.CreateDirectory(Path.GetDirectoryName(fullOutput));
+                string temporary = fullOutput + ".tmp";
+                File.WriteAllText(temporary, json.ToString(), new UTF8Encoding(false));
+                if (File.Exists(fullOutput)) File.Replace(temporary, fullOutput, null);
+                else File.Move(temporary, fullOutput);
+                return 0;
+            }
+            catch { return 1; }
+        }
+
+        private static ProbeEvidence RunProbe(string name, string executable, string arguments, int timeoutMs)
+        {
+            var result = new ProbeEvidence { Command = name };
+            var timer = Stopwatch.StartNew();
+            try
+            {
+                var psi = new ProcessStartInfo(executable, arguments)
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                };
+                using (Process process = Process.Start(psi))
+                {
+                    Task<string> stdout = process.StandardOutput.ReadToEndAsync();
+                    Task<string> stderr = process.StandardError.ReadToEndAsync();
+                    if (!process.WaitForExit(timeoutMs))
+                    {
+                        result.TimedOut = true;
+                        try { process.Kill(); } catch { }
+                    }
+                    else result.ReturnCode = process.ExitCode;
+                    Task.WaitAll(new Task[] { stdout, stderr }, 2000);
+                    result.Stdout = RedactAndLimit(stdout.IsCompleted ? stdout.Result : "");
+                    result.Stderr = RedactAndLimit(stderr.IsCompleted ? stderr.Result : "");
+                }
+            }
+            catch (Exception ex) { result.Error = RedactAndLimit(ex.Message); }
+            timer.Stop();
+            result.DurationMs = (int)Math.Min(Int32.MaxValue, timer.ElapsedMilliseconds);
+            return result;
+        }
+
+        private static string RedactAndLimit(string value)
+        {
+            string text = value ?? "";
+            string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (!String.IsNullOrWhiteSpace(profile)) text = text.Replace(profile, "%USERPROFILE%");
+            text = Regex.Replace(text, "(?i)(token|password|secret|authorization)([\\s:=]+)([^\\s,;]+)", "$1$2[REDACTED]");
+            return text.Length <= 65536 ? text : text.Substring(0, 65536) + "...[truncated]";
+        }
+
+        private static string ArgValue(string[] args, string name)
+        {
+            for (int index = 0; index < args.Length - 1; index++)
+                if (String.Equals(args[index], name, StringComparison.OrdinalIgnoreCase)) return args[index + 1];
+            return "";
+        }
+
+        private static string JsonField(string json, string name)
+        {
+            Match match = Regex.Match(json, "\\\"" + Regex.Escape(name) + "\\\"\\s*:\\s*\\\"((?:\\\\.|[^\\\"])*)\\\"");
+            return match.Success ? Regex.Unescape(match.Groups[1].Value) : "";
+        }
+
+        private static bool IsInside(string path, string root)
+        {
+            string fullPath = Path.GetFullPath(path).TrimEnd('\\') + "\\";
+            string fullRoot = Path.GetFullPath(root).TrimEnd('\\') + "\\";
+            return fullPath.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool HasReparsePoint(string path, string root)
+        {
+            string fullRoot = Path.GetFullPath(root).TrimEnd('\\');
+            string current = Path.GetDirectoryName(Path.GetFullPath(path));
+            while (!String.IsNullOrWhiteSpace(current) && IsInside(current, fullRoot))
+            {
+                if (Directory.Exists(current) && (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                    return true;
+                if (String.Equals(current.TrimEnd('\\'), fullRoot, StringComparison.OrdinalIgnoreCase)) break;
+                current = Path.GetDirectoryName(current);
+            }
+            return false;
         }
 
         private static string DiagnosticOutputPath(string[] args, string projectRoot)

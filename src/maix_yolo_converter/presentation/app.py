@@ -135,6 +135,8 @@ class MainWindow(QMainWindow):
         self.environment_state = EnvironmentStateStore(self.storage_layout, self.settings, self.settings_path, self)
         self.environment_state.snapshotChanged.connect(self._canonical_environment_updated)
         self.environment_state.probeFailed.connect(self._environment_probe_failed)
+        self.environment_state.deepProbeFinished.connect(self._deep_environment_finished)
+        self.environment_state.deepProbeFailed.connect(self._deep_environment_failed)
         if self.environment_state.snapshot is not None:
             self._canonical_environment_updated(self.environment_state.snapshot)
         self.dialog_presenter = DialogPresenter(self)
@@ -572,7 +574,24 @@ class MainWindow(QMainWindow):
         ready = bool(devices) and bool(self.environment_snapshot) and environment_ready_for(self.environment_snapshot, devices)
         detail = "环境已就绪：" + "、".join(devices) if ready else "环境检测完成，存在可选或待处理项"
         if hasattr(self, "home_page"):
-            self.home_page.update_environment(detail, ready)
+            deep_label = {
+                "available": "深度检测已完成",
+                "denied": "深度检测 UAC 已取消",
+                "failed": "深度检测失败",
+                "stale": "深度检测结果已过期",
+            }.get(snapshot.deep_probe_status, "深度检测未执行")
+            self.home_page.update_environment(f"{detail} · {deep_label}", ready)
+        if hasattr(self, "deep_probe_status_label"):
+            when = str(snapshot.deep_probe.get("completed_at") or self.settings.deep_probe_last_at or "")
+            suffix = f" · {when[:19].replace('T', ' ')}" if when else ""
+            labels = {
+                "available": "深度检测：已完成",
+                "denied": "深度检测：UAC 已取消",
+                "failed": "深度检测：失败",
+                "stale": "深度检测：结果已过期",
+                "running": "深度检测：等待管理员授权",
+            }
+            self.deep_probe_status_label.setText(labels.get(snapshot.deep_probe_status, "深度检测：未执行") + suffix)
 
     def _refresh_environment_state(self) -> None:
         self.environment_state.refresh()
@@ -581,6 +600,60 @@ class MainWindow(QMainWindow):
         self.dialog_presenter.present(
             "canonical-environment-probe-failed", "环境检测失败", message,
             level="critical", action_text="重新检测", on_action=self._refresh_environment_state,
+            is_stale=lambda: not self.isVisible(),
+        )
+
+    def _start_deep_environment_probe(self) -> None:
+        if self.environment_state.busy:
+            self._show_toast("环境检测任务正在运行，请稍候")
+            return
+        answer = QMessageBox.question(
+            self,
+            "深度只读环境检测",
+            "接下来会弹出一次 Windows UAC，用于只读检查 Docker Desktop 服务、Docker Engine、"
+            "WSL2、Hyper-V、GPU、磁盘和容器挂载。\n\n"
+            "不会拉取镜像、安装软件、删除容器或修改系统配置。\n"
+            "若已有已采用的停止容器，普通工具链检测可能自动启动它；若只有本地兼容镜像，"
+            "会创建并启动应用专用容器。\n\n是否继续？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        if self.isMinimized():
+            self.showNormal()
+        self.raise_(); self.activateWindow()
+        self.deep_probe_status_label.setText("深度检测：等待管理员授权")
+        self.deep_probe_btn.setEnabled(False)
+        QTimer.singleShot(0, self.environment_state.refresh_deep)
+
+    def _deep_environment_finished(self, snapshot) -> None:
+        if hasattr(self, "deep_probe_btn"):
+            self.deep_probe_btn.setEnabled(True)
+        if snapshot.deep_probe_status == "available":
+            self._show_toast("深度系统与 Docker 检测完成", tone="success")
+        elif snapshot.deep_probe_status == "denied":
+            self.dialog_presenter.present(
+                "deep-probe-denied", "深度检测未执行",
+                "管理员授权已取消。普通环境检测结果仍然有效。",
+                level="warning", is_stale=lambda: snapshot is not self.environment_state.snapshot,
+            )
+        elif snapshot.deep_probe_status == "failed":
+            self.dialog_presenter.present(
+                "deep-probe-result-failed", "深度检测失败",
+                str(snapshot.deep_probe.get("error") or "管理员助手未返回有效结果。普通检测结果仍然有效。"),
+                level="critical", action_text="重新检测", on_action=self._start_deep_environment_probe,
+                is_stale=lambda: snapshot is not self.environment_state.snapshot,
+            )
+
+    def _deep_environment_failed(self, message: str) -> None:
+        if hasattr(self, "deep_probe_btn"):
+            self.deep_probe_btn.setEnabled(True)
+        if hasattr(self, "deep_probe_status_label"):
+            self.deep_probe_status_label.setText("深度检测：失败")
+        self.dialog_presenter.present(
+            "deep-probe-failed", "深度检测失败", message,
+            level="critical", action_text="重新检测", on_action=self._start_deep_environment_probe,
             is_stale=lambda: not self.isVisible(),
         )
 
@@ -1551,6 +1624,23 @@ class MainWindow(QMainWindow):
         env_form.addRow("Python 路径", py_row)
         env_form.addRow("统一数据目录", data_root_row)
         env_form.addRow("首次配置", setup_actions)
+        deep_probe_actions = QHBoxLayout()
+        initial_deep_status = {
+            "available": "深度检测：已完成",
+            "denied": "深度检测：UAC 已取消",
+            "failed": "深度检测：失败",
+            "stale": "深度检测：结果已过期",
+        }.get(self.settings.deep_probe_status, "深度检测：未执行")
+        self.deep_probe_status_label = QLabel(initial_deep_status)
+        self.deep_probe_status_label.setObjectName("HintText")
+        self.deep_probe_status_label.setWordWrap(True)
+        self.deep_probe_btn = QPushButton("深度只读检测")
+        self.deep_probe_btn.setObjectName("deep_environment_probe")
+        self.deep_probe_btn.clicked.connect(self._start_deep_environment_probe)
+        self.action_buttons.append(self.deep_probe_btn)
+        deep_probe_actions.addWidget(self.deep_probe_status_label, 1)
+        deep_probe_actions.addWidget(self.deep_probe_btn)
+        env_form.addRow("系统与 Docker", deep_probe_actions)
         annotation_actions = QHBoxLayout()
         self.annotation_capability_settings_label = QLabel("自动标注能力：正在检查")
         self.annotation_capability_settings_label.setObjectName("HintText")
@@ -1578,9 +1668,9 @@ class MainWindow(QMainWindow):
         self.maixcam2_backend_combo = QComboBox(); self.maixcam2_backend_combo.addItems(["auto", "native", "docker"]); self.maixcam2_backend_combo.currentTextChanged.connect(lambda _=None: self._refresh_status_card())
         self.maixcam2_container_edit = QLineEdit(); self.maixcam2_container_edit.textChanged.connect(lambda _=None: self._refresh_status_card())
         self._set_help(self.maixcam_backend_combo, "MaixCAM 转换后端。auto 会优先 Windows PATH，其次 Docker 容器。")
-        self._set_help(self.maixcam_container_edit, "MaixCAM/tpu-mlir Docker 容器名，只调用已有容器，不负责创建。")
+        self._set_help(self.maixcam_container_edit, "MaixCAM/tpu-mlir Docker 容器名。已采用的停止容器会自动启动；只有本地兼容镜像时会创建应用专用容器。")
         self._set_help(self.maixcam2_backend_combo, "MaixCAM2/Pulsar2 转换后端。auto 会优先 native，其次 Docker。")
-        self._set_help(self.maixcam2_container_edit, "MaixCAM2/Pulsar2 Docker 容器名，只调用已有容器，不负责创建。")
+        self._set_help(self.maixcam2_container_edit, "MaixCAM2/Pulsar2 Docker 容器名。已采用的停止容器会自动启动；只有本地兼容镜像时会创建应用专用容器。")
         backend_form.addRow("MaixCAM 后端", self.maixcam_backend_combo)
         backend_form.addRow("MaixCAM Docker 容器", self.maixcam_container_edit)
         backend_form.addRow("MaixCAM2 后端", self.maixcam2_backend_combo)

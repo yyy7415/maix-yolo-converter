@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -30,6 +31,7 @@ from .storage import ProjectStorageLayout
 from .python_compat import PYTHON_REQUIREMENT_LABEL
 from .toolchain_validation import validate_toolchain_container
 from .toolchain_discovery import ToolchainDiscoveryService
+from .env_utils import docker_container, list_docker_images, start_docker_container
 
 
 class ToolchainManifestRegistry:
@@ -119,18 +121,47 @@ class ToolchainSetupService:
                         0, 0, manifest.container_name, current.container, current.image,
                     )
             else:
-                action = "pull" if device == "MaixCAM" else "download"
-                item = SetupPlanItem(
-                    device, action, f"准备已测试版本 {manifest.version}（已有更高兼容版本可验证复用）",
-                    manifest.download_bytes, manifest.expanded_bytes, manifest.container_name,
-                )
-                total_download += manifest.download_bytes
-                required += manifest.minimum_free_bytes
+                configured_name = str(self.settings.toolchain_containers.get(device) or manifest.container_name)
+                existing = docker_container(configured_name)
+                local_image = ""
+                if existing is not None and not existing.running:
+                    item = SetupPlanItem(
+                        device, "reuse", f"自动启动已采用的停止容器 {configured_name}",
+                        0, 0, configured_name, source_image=existing.image,
+                    )
+                else:
+                    local_image = self._local_image_for_device(device)
+                    if existing is not None and existing.running:
+                        local_image = ""
+                if existing is None and local_image:
+                    item = SetupPlanItem(
+                        device, "create", f"使用本地镜像 {local_image} 创建并启动应用专用容器（不下载）",
+                        0, 0, manifest.container_name, source_image=local_image,
+                    )
+                elif (existing is None or existing.running) and not local_image:
+                    action = "pull" if device == "MaixCAM" else "download"
+                    item = SetupPlanItem(
+                        device, action, f"准备已测试版本 {manifest.version}（已有更高兼容版本可验证复用）",
+                        manifest.download_bytes, manifest.expanded_bytes, manifest.container_name,
+                    )
+                    total_download += manifest.download_bytes
+                    required += manifest.minimum_free_bytes
             items.append(item)
         available = snapshot.docker_data_free_bytes
         if available is not None and required > available:
             blockers.append(f"Docker 数据盘空间不足：至少需要 {required} 字节，可用 {available} 字节")
         return SetupPlan(devices, tuple(items), total_download, required, self.layout.root, snapshot.docker_data_path, tuple(blockers))
+
+    def _local_image_for_device(self, device: Device) -> str:
+        recorded = str((self.settings.toolchain_validations.get(device) or {}).get("image") or "")
+        images = list_docker_images()
+        if recorded and recorded in images:
+            return recorded
+        tokens = ("pulsar2",) if device == "MaixCAM2" else ("tpuc_dev", "tpu_mlir")
+        matches = [item for item in images if any(token in item.casefold() for token in tokens)]
+        def version_key(value: str) -> tuple[int, ...]:
+            return tuple(int(part) for part in re.findall(r"\d+", value.rpartition(":")[2])) or (0,)
+        return sorted(matches, key=version_key, reverse=True)[0] if matches else ""
 
     def find_compatible_containers(self, device: Device) -> tuple[ToolchainStatus, ...]:
         try:
@@ -149,6 +180,11 @@ class ToolchainSetupService:
         return tuple(statuses)
 
     def validate_container(self, device: Device, container: str, image: str = "") -> ToolchainStatus:
+        existing = docker_container(container)
+        if existing is not None and not existing.running:
+            started, detail = start_docker_container(container)
+            if not started:
+                raise RuntimeError(f"容器 {container} 自动启动失败：{detail}")
         result = validate_toolchain_container(
             device, container, image,
             runner=lambda command, timeout: self._run_capture(command, timeout=timeout),

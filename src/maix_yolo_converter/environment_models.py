@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+import secrets
 from pathlib import Path
 from typing import Any, Literal
 
 
 ENVIRONMENT_SNAPSHOT_SCHEMA = 1
+DEEP_PROBE_PROTOCOL_VERSION = 1
+DEEP_PROBE_MAX_AGE_SECONDS = 300
 
 
 @dataclass(frozen=True)
@@ -23,6 +27,97 @@ class ProbePolicy:
     allow_create: bool = False
     allow_pull: bool = False
     persist_snapshot: bool = True
+
+
+@dataclass(frozen=True)
+class DeepProbePolicy:
+    """Policy for the optional privileged, read-only probe."""
+
+    request_elevation: bool = True
+    allow_network: bool = False
+    allow_install: bool = False
+    allow_container_mutation: bool = False
+    allow_system_mutation: bool = False
+    timeout_seconds: float = 60.0
+
+
+@dataclass(frozen=True)
+class DeepProbeRequest:
+    request_id: str
+    nonce: str
+    project_root: str
+    data_root: str
+    output_path: str
+    created_at: str
+    protocol_version: int = DEEP_PROBE_PROTOCOL_VERSION
+
+    @classmethod
+    def create(cls, project_root: str | Path, data_root: str | Path, output_path: str | Path) -> "DeepProbeRequest":
+        return cls(
+            secrets.token_hex(16),
+            secrets.token_urlsafe(32),
+            str(Path(project_root).resolve()),
+            str(Path(data_root).resolve()),
+            str(Path(output_path).resolve()),
+            datetime.now(timezone.utc).isoformat(),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class CommandEvidence:
+    command: str
+    return_code: int
+    duration_ms: int
+    stdout: str = ""
+    stderr: str = ""
+    timed_out: bool = False
+    error: str = ""
+
+
+@dataclass(frozen=True)
+class DeepProbeResult:
+    request_id: str
+    nonce: str
+    protocol_version: int
+    status: Literal["available", "denied", "failed"]
+    started_at: str
+    completed_at: str
+    elevated: bool = False
+    uac_result: str = ""
+    helper_version: str = ""
+    docker: dict[str, Any] = field(default_factory=dict)
+    windows: dict[str, Any] = field(default_factory=dict)
+    gpu: dict[str, Any] = field(default_factory=dict)
+    permissions: dict[str, Any] = field(default_factory=dict)
+    evidence: tuple[CommandEvidence, ...] = ()
+    issues: tuple[dict[str, Any], ...] = ()
+    error: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "DeepProbeResult":
+        evidence = tuple(CommandEvidence(**item) for item in data.get("evidence", ()) if isinstance(item, dict))
+        return cls(
+            str(data.get("request_id") or ""),
+            str(data.get("nonce") or ""),
+            int(data.get("protocol_version") or 0),
+            str(data.get("status") or "failed"),
+            str(data.get("started_at") or ""),
+            str(data.get("completed_at") or ""),
+            bool(data.get("elevated")),
+            str(data.get("uac_result") or ""),
+            str(data.get("helper_version") or ""),
+            dict(data.get("docker") or {}), dict(data.get("windows") or {}),
+            dict(data.get("gpu") or {}), dict(data.get("permissions") or {}),
+            evidence,
+            tuple(item for item in data.get("issues", ()) if isinstance(item, dict)),
+            str(data.get("error") or ""),
+        )
 
 
 StageState = Literal[
@@ -66,6 +161,13 @@ class EnvironmentSnapshot:
     input_fingerprint: str = ""
     stale: bool = False
     system: dict[str, Any] = field(default_factory=dict)
+    probe_mode: Literal["quick", "deep"] = "quick"
+    deep_probe: dict[str, Any] = field(default_factory=dict)
+    deep_probe_status: Literal["not_requested", "running", "available", "denied", "failed", "stale"] = "not_requested"
+    privilege: dict[str, Any] = field(default_factory=dict)
+    docker_diagnostics: dict[str, Any] = field(default_factory=dict)
+    windows_capabilities: dict[str, Any] = field(default_factory=dict)
+    gpu_diagnostics: dict[str, Any] = field(default_factory=dict)
     # Runtime-only objects let the compatibility adapter avoid probing the
     # same interpreter/model paths a second time. They are never persisted.
     legacy_annotation: Any = field(default=None, repr=False, compare=False)
@@ -94,6 +196,13 @@ class EnvironmentSnapshot:
             {str(key): str(value) for key, value in dict(data.get("stages") or {}).items()},
             issues, actions, str(data.get("input_fingerprint") or ""), bool(data.get("stale")),
             dict(data.get("system") or {}),
+            str(data.get("probe_mode") or "quick"),
+            dict(data.get("deep_probe") or {}),
+            str(data.get("deep_probe_status") or "not_requested"),
+            dict(data.get("privilege") or {}),
+            dict(data.get("docker_diagnostics") or {}),
+            dict(data.get("windows_capabilities") or {}),
+            dict(data.get("gpu_diagnostics") or {}),
         )
 
     @property

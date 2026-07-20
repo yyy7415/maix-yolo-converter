@@ -52,3 +52,50 @@ def test_unselected_device_has_non_blocking_state(tmp_path: Path):
     report = service.discover("MaixCAM", selected=False)
     assert report.state == "unselected"
     assert "不影响" in report.detail
+
+
+def test_adopted_stopped_container_is_started_automatically(tmp_path: Path):
+    layout = ProjectStorageLayout.from_project(tmp_path).ensure()
+    settings = AppSettings(
+        data_root=str(layout.root), prepared_devices=["MaixCAM2"],
+        toolchain_containers={"MaixCAM": "unused", "MaixCAM2": "saved-pulsar"},
+    )
+    stopped = DockerContainer("id", "saved-pulsar", "pulsar2:7.0", "Exited (0)")
+    calls: list[str] = []
+    service = ToolchainDiscoveryService(
+        layout, settings, containers=lambda: [stopped],
+        starter=lambda name: calls.append(name) or (True, "started"),
+    )
+    result = service.activate_adopted_containers()
+    assert calls == ["saved-pulsar"]
+    assert result["MaixCAM2"][0] is True
+
+
+def test_local_image_without_container_creates_managed_container(tmp_path: Path):
+    layout = ProjectStorageLayout.from_project(tmp_path).ensure()
+    settings = AppSettings(data_root=str(layout.root), preferred_device="MaixCAM2")
+    created: list[tuple[str, str, Path, str]] = []
+    service = ToolchainDiscoveryService(
+        layout, settings, containers=lambda: [], images=lambda: ["pulsar2:6.0", "pulsar2:9.1"],
+        creator=lambda name, image, source, destination: created.append((name, image, Path(source), destination)) or (True, "created"),
+    )
+    result = service.activate_adopted_containers()
+    assert created == [(
+        settings.maixcam2_docker_container,
+        "pulsar2:9.1",
+        layout.docker_workspace / "pulsar2",
+        "/workspace/data",
+    )]
+    assert result["MaixCAM2"][0] is True
+
+
+def test_unrelated_local_image_is_never_started_or_created(tmp_path: Path):
+    layout = ProjectStorageLayout.from_project(tmp_path).ensure()
+    settings = AppSettings(data_root=str(layout.root), preferred_device="MaixCAM2")
+    created: list[str] = []
+    service = ToolchainDiscoveryService(
+        layout, settings, containers=lambda: [], images=lambda: ["ubuntu:24.04"],
+        creator=lambda *_args: created.append("created") or (True, ""),
+    )
+    assert service.activate_adopted_containers() == {}
+    assert created == []

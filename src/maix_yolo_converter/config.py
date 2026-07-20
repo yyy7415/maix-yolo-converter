@@ -16,7 +16,7 @@ Backend = Literal["auto", "native", "docker"]
 ThemeMode = Literal["night", "day"]
 SUPPORTED_YOLO_TYPES: list[YoloType] = ["yolov5", "yolov8", "yolo11", "yolo26"]
 ULTRALYTICS_YOLO_TYPES: set[YoloType] = {"yolov8", "yolo11", "yolo26"}
-CURRENT_SETTINGS_VERSION = 20
+CURRENT_SETTINGS_VERSION = 21
 OLD_DEFAULT_CLIP_MODEL = "openai/clip-vit-base-patch32"
 DEFAULT_CLIP_MODEL = "laion/CLIP-ViT-B-32-laion2B-s34B-b79K"
 
@@ -159,6 +159,21 @@ class AppSettings(BaseModel):
     environment_last_probe_at: str = ""
     environment_state: dict[str, Any] = Field(default_factory=dict)
     environment_actions: list[dict[str, Any]] = Field(default_factory=list)
+    deep_probe_protocol_version: int = 1
+    deep_probe_last_at: str = ""
+    deep_probe_status: str = "not_requested"
+    deep_probe_report_path: str = ""
+    deep_probe_helper_version: str = ""
+    deep_probe_privilege_result: dict[str, Any] = Field(default_factory=dict)
+    deep_probe_fingerprint: str = ""
+    deep_probe_policy: dict[str, Any] = Field(default_factory=lambda: {
+        "request_elevation": True,
+        "allow_network": False,
+        "allow_install": False,
+        "allow_container_mutation": False,
+        "allow_system_mutation": False,
+        "timeout_seconds": 60.0,
+    })
     yolov5_export_py: str = "export.py"
     yolov5_train_py: str = "train.py"
     output_dir: str = Field(default_factory=lambda: str(ProjectStorageLayout.current().outputs))
@@ -358,6 +373,24 @@ def _migrate_settings_data(data: dict[str, Any], project_root: Path | None = Non
         data.setdefault("environment_actions", [])
         data["settings_version"] = CURRENT_SETTINGS_VERSION
         changed = True
+    if version < 21:
+        data.setdefault("deep_probe_protocol_version", 1)
+        data.setdefault("deep_probe_last_at", "")
+        data.setdefault("deep_probe_status", "not_requested")
+        data.setdefault("deep_probe_report_path", "")
+        data.setdefault("deep_probe_helper_version", "")
+        data.setdefault("deep_probe_privilege_result", {})
+        data.setdefault("deep_probe_fingerprint", "")
+        data.setdefault("deep_probe_policy", {
+            "request_elevation": True,
+            "allow_network": False,
+            "allow_install": False,
+            "allow_container_mutation": False,
+            "allow_system_mutation": False,
+            "timeout_seconds": 60.0,
+        })
+        data["settings_version"] = CURRENT_SETTINGS_VERSION
+        changed = True
     return data, changed
 
 
@@ -383,6 +416,15 @@ def _resolve_managed_paths(settings: AppSettings, project_root: Path) -> AppSett
         # instead of writing outside the project.
         resolved_snapshot = (layout.config / "environment_snapshot.json").resolve()
     settings.environment_snapshot_path = str(resolved_snapshot)
+    raw_deep_path = str(settings.deep_probe_report_path or "").strip()
+    if raw_deep_path:
+        deep_path = Path(raw_deep_path).expanduser()
+        resolved_deep = (deep_path if deep_path.is_absolute() else layout.config / deep_path).resolve()
+        try:
+            resolved_deep.relative_to(layout.root.resolve())
+        except ValueError:
+            resolved_deep = (layout.config / "deep_probe" / "last_result.json").resolve()
+        settings.deep_probe_report_path = str(resolved_deep)
     return settings
 
 

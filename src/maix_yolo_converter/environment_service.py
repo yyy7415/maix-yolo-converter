@@ -189,8 +189,9 @@ class EnvironmentProbeService:
         if docker_running:
             try:
                 toolchain_service = self.toolchain_factory(self.layout, self.settings, runner=self.runner)
+                activation_results = {}
                 if policy.allow_start_adopted_container and hasattr(toolchain_service, "activate_adopted_containers"):
-                    toolchain_service.activate_adopted_containers()
+                    activation_results = toolchain_service.activate_adopted_containers() or {}
                 preferred = self.settings.preferred_device if self.settings.preferred_device in {"MaixCAM", "MaixCAM2"} else ""
                 try:
                     reports = toolchain_service.discover_all((preferred,) if preferred else ())
@@ -200,6 +201,14 @@ class EnvironmentProbeService:
                     # argument.
                     reports = toolchain_service.discover_all()
                 toolchains = {device: asdict(toolchain_service.to_status(report)) for device, report in reports.items()}
+                for device, activation in activation_results.items():
+                    success, detail = activation
+                    if not success:
+                        toolchains[device].update({
+                            "ready": False,
+                            "state": "probe_failed",
+                            "detail": f"容器自动启动或配置失败：{detail}",
+                        })
             except Exception as exc:
                 toolchains = {
                     "MaixCAM": {"device": "MaixCAM", "ready": False, "state": "probe_failed", "detail": str(exc)},
@@ -243,10 +252,14 @@ class EnvironmentProbeService:
             selected, conversion_modules, training_modules, docker_running, docker_path, toolchains, stages,
         )
         snapshot = EnvironmentSnapshot(
-            ENVIRONMENT_SNAPSHOT_SCHEMA, uuid.uuid4().hex, _utc_now(),
-            str(self.layout.project_root), str(self.layout.root), conversion_path,
-            tuple(candidate_dicts),
-            {
+            schema_version=ENVIRONMENT_SNAPSHOT_SCHEMA,
+            probe_id=uuid.uuid4().hex,
+            probed_at=_utc_now(),
+            project_root=str(self.layout.project_root),
+            data_root=str(self.layout.root),
+            selected_python=conversion_path,
+            python_candidates=tuple(candidate_dicts),
+            roles={
                 "gui": {"executable": sys.executable},
                 "conversion": {
                     "executable": conversion_path,
@@ -256,18 +269,39 @@ class EnvironmentProbeService:
                 "training": {"executable": str(training_path or ""), "modules": _module_dict(training_modules)},
                 "annotation": {"executable": annotation_python, "cuda_available": bool(annotation and annotation.cuda_available)},
             },
-            {
+            docker={
                 "installed": self._docker_installed, "running": docker_running,
                 "version": docker_version, "data_path": docker_path, "free_bytes": _free_bytes(docker_path),
                 "wsl2": self._wsl_ready(),
-            }, toolchains, annotation_models, stages, tuple(issues), tuple(actions),
-            _fingerprint(self.settings, candidate_dicts), False, {},
-            annotation, conversion_modules, training_modules,
+            },
+            toolchains=toolchains,
+            annotation_models=annotation_models,
+            stages=stages,
+            issues=tuple(issues),
+            actions=tuple(actions),
+            input_fingerprint=_fingerprint(self.settings, candidate_dicts),
+            legacy_annotation=annotation,
+            legacy_conversion_modules=conversion_modules,
+            legacy_training_modules=training_modules,
         )
         snapshot = replace(snapshot, system={
             "platform": platform.platform(), "system_drive": os.environ.get("SystemDrive", "C:"),
             "gpu": list(annotation.cuda_devices) if annotation is not None else [],
         })
+        previous = self.load_last()
+        if previous is not None and previous.deep_probe:
+            deep_status = previous.deep_probe_status
+            if previous.input_fingerprint != snapshot.input_fingerprint:
+                deep_status = "stale"
+            snapshot = replace(
+                snapshot,
+                deep_probe=previous.deep_probe,
+                deep_probe_status=deep_status,
+                privilege=previous.privilege,
+                docker_diagnostics=previous.docker_diagnostics,
+                windows_capabilities=previous.windows_capabilities,
+                gpu_diagnostics=previous.gpu_diagnostics,
+            )
         self.settings.environment_last_probe_at = snapshot.probed_at
         self.settings.environment_state = {
             "probe_id": snapshot.probe_id, "stages": dict(snapshot.stages),

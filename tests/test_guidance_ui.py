@@ -132,6 +132,20 @@ def test_contextual_next_actions_follow_training_and_conversion_state(app, tmp_p
     window.close()
 
 
+def test_deep_probe_requires_explicit_confirmation_and_has_stable_anchor(app, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    from PySide6.QtWidgets import QMessageBox
+    from maix_yolo_converter.ui import MainWindow
+
+    window = MainWindow()
+    assert window.deep_probe_btn.objectName() == "deep_environment_probe"
+    monkeypatch.setattr(QMessageBox, "question", lambda *args, **kwargs: QMessageBox.StandardButton.No)
+    window._start_deep_environment_probe()
+    assert not window.environment_state.busy
+    assert window.deep_probe_btn.isEnabled()
+    window.close()
+
+
 def test_1100_by_700_keeps_guide_navigation_and_help_visible(app, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     from maix_yolo_converter.ui import MainWindow

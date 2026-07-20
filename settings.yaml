@@ -1,5 +1,5 @@
 # Path-free distribution defaults. Runtime settings are written to <data_root>/config/settings.yaml.
-settings_version: 20
+settings_version: 21
 data_root: maix_yolo_data
 theme_mode: night
 python_executable: ''
@@ -14,6 +14,20 @@ toolchain_containers:
   MaixCAM2: maix-yolo-maixcam2-v6-0
 toolchain_manifest_hash: ''
 setup_state: {}
+deep_probe_protocol_version: 1
+deep_probe_last_at: ''
+deep_probe_status: not_requested
+deep_probe_report_path: ''
+deep_probe_helper_version: ''
+deep_probe_privilege_result: {}
+deep_probe_fingerprint: ''
+deep_probe_policy:
+  request_elevation: true
+  allow_network: false
+  allow_install: false
+  allow_container_mutation: false
+  allow_system_mutation: false
+  timeout_seconds: 60.0
 output_dir: maix_yolo_data\outputs
 workspace_root_dir: maix_yolo_data\workspaces
 yolo_model_cache_dir: maix_yolo_data\models\yolo

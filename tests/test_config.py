@@ -13,14 +13,14 @@ templates:
   maixcam2: old-maixcam2
 """, encoding="utf-8")
     settings = load_settings(path)
-    assert settings.settings_version == 20
+    assert settings.settings_version == 21
     assert settings.output_mode == "model_workspace"
     assert settings.workspace_directory_name == "maix_yolo_workspace"
     assert settings.theme_mode == "night"
     assert settings.templates.maixcam == DEFAULT_MAIXCAM_TEMPLATE
     assert settings.templates.maixcam2 == DEFAULT_MAIXCAM2_TEMPLATE
     saved = path.read_text(encoding="utf-8")
-    assert "settings_version: 20" in saved
+    assert "settings_version: 21" in saved
     assert settings.data_root == str((tmp_path / "maix_yolo_data").resolve())
     assert settings.output_dir == str((tmp_path / "maix_yolo_data" / "outputs").resolve())
     assert "theme_mode: night" in saved
@@ -42,7 +42,7 @@ def test_settings_v5_adds_training_defaults(tmp_path: Path):
     path = tmp_path / "settings.yaml"
     path.write_text("settings_version: 3\ntemplates: {}\n", encoding="utf-8")
     settings = load_settings(path)
-    assert settings.settings_version == 20
+    assert settings.settings_version == 21
     assert settings.annotation_box_threshold == 0.35
     assert settings.annotation_grounding_model == "IDEA-Research/grounding-dino-tiny"
     assert settings.theme_mode == "night"
@@ -119,12 +119,14 @@ def test_settings_v19_to_v20_preserves_toolchain_records(tmp_path: Path):
         encoding="utf-8",
     )
     settings = load_settings(path)
-    assert settings.settings_version == 20
+    assert settings.settings_version == 21
     assert settings.toolchain_validations["MaixCAM2"]["container"] == "objective_poitra"
     assert settings.toolchain_validations["MaixCAM2"]["fingerprint"] == "abc"
     assert settings.environment_snapshot_schema == 1
     assert settings.environment_snapshot_path.endswith("environment_snapshot.json")
     assert settings.environment_probe_policy["allow_network"] is False
+    assert settings.deep_probe_status == "not_requested"
+    assert settings.deep_probe_policy["request_elevation"] is True
 
 
 def test_environment_snapshot_path_cannot_escape_data_root(tmp_path: Path, monkeypatch):

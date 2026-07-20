@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QApplication
 from PySide6.QtTest import QTest
 
 from maix_yolo_converter.config import AppSettings, load_runtime_settings, load_settings
+from maix_yolo_converter.env_utils import DockerContainer
 from maix_yolo_converter.setup_models import EnvironmentSnapshot, PythonCandidate, ToolchainStatus
 from maix_yolo_converter.storage import ProjectStorageLayout
 from maix_yolo_converter.toolchain_setup import ToolchainManifestRegistry, ToolchainSetupService
@@ -37,7 +38,7 @@ def test_v16_to_v18_adds_portable_setup_fields(tmp_path: Path, monkeypatch):
     path = tmp_path / "settings.yaml"
     path.write_text("settings_version: 16\npython_executable: Z:\\missing\\python.exe\ndata_root: maix_yolo_data\n", encoding="utf-8")
     settings = load_settings(path)
-    assert settings.settings_version == 20
+    assert settings.settings_version == 21
     assert settings.python_executable == ""
     assert settings.conversion_python_executable == ""
     assert settings.environment_setup_completed is False
@@ -50,7 +51,7 @@ def test_v17_to_v18_adds_toolchain_validation_records(tmp_path: Path):
     path = tmp_path / "settings.yaml"
     path.write_text("settings_version: 17\ntoolchain_versions:\n  MaixCAM: custom\n", encoding="utf-8")
     settings = load_settings(path)
-    assert settings.settings_version == 20
+    assert settings.settings_version == 21
     assert settings.toolchain_versions["MaixCAM"] == "custom"
     assert settings.toolchain_validations == {}
 
@@ -65,7 +66,7 @@ def test_v17_to_v18_preserves_custom_conversion_templates(tmp_path: Path):
         encoding="utf-8",
     )
     settings = load_settings(path)
-    assert settings.settings_version == 20
+    assert settings.settings_version == 21
     assert settings.templates.pt_export_ultralytics == "custom-export {input_model}"
     assert settings.templates.maixcam_docker == "custom-converter {docker_onnx_path}"
 
@@ -81,8 +82,34 @@ def test_runtime_settings_move_under_selected_data_root(tmp_path: Path, monkeypa
     settings, path = load_runtime_settings(project)
     assert path == data_root / "config" / "settings.yaml"
     assert path.is_file()
-    assert settings.settings_version == 20
+    assert settings.settings_version == 21
     assert settings.theme_mode == "day"
+
+
+def test_setup_plan_uses_existing_local_image_without_download(tmp_path: Path, monkeypatch):
+    layout = ProjectStorageLayout.from_project(tmp_path).ensure()
+    settings = AppSettings(data_root=str(layout.root), conversion_python_executable=str(tmp_path / "python.exe"))
+    service = ToolchainSetupService(layout, settings)
+    monkeypatch.setattr("maix_yolo_converter.toolchain_setup.list_docker_images", lambda: ["pulsar2:9.0"])
+    snapshot = _snapshot(layout, maixcam2=False)
+    item = service.build_plan(("MaixCAM2",), snapshot).items[0]
+    assert item.action == "create"
+    assert item.source_image == "pulsar2:9.0"
+    assert item.download_bytes == 0
+
+
+def test_setup_plan_starts_configured_stopped_container(tmp_path: Path, monkeypatch):
+    layout = ProjectStorageLayout.from_project(tmp_path).ensure()
+    settings = AppSettings(data_root=str(layout.root), toolchain_containers={"MaixCAM": "saved", "MaixCAM2": "saved2"})
+    service = ToolchainSetupService(layout, settings)
+    monkeypatch.setattr("maix_yolo_converter.toolchain_setup.list_docker_images", lambda: [])
+    monkeypatch.setattr(
+        "maix_yolo_converter.toolchain_setup.docker_container",
+        lambda name: DockerContainer("id", name, "pulsar2:7.0", "Exited (0)") if name == "saved2" else None,
+    )
+    item = service.build_plan(("MaixCAM2",), _snapshot(layout)).items[0]
+    assert item.action == "reuse"
+    assert item.container == "saved2"
 
 
 def test_toolchain_manifest_is_fixed_and_hashable():
@@ -99,6 +126,7 @@ def test_toolchain_manifest_is_fixed_and_hashable():
 
 def test_plan_only_prepares_selected_device(tmp_path: Path, monkeypatch):
     monkeypatch.delenv("MAIX_YOLO_DATA_ROOT", raising=False)
+    monkeypatch.setattr("maix_yolo_converter.toolchain_setup.list_docker_images", lambda: [])
     layout = ProjectStorageLayout.from_project(tmp_path).ensure()
     service = ToolchainSetupService(layout, AppSettings(data_root=str(layout.root)))
     plan = service.build_plan(("MaixCAM",), _snapshot(layout))

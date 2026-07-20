@@ -2,6 +2,20 @@
 
 All notable changes are documented in this file.
 
+## [0.2.1] - 2026-07-20
+
+### Added
+
+- Added an optional UAC-elevated, allowlisted read-only probe for Docker Desktop,
+  Docker Engine, WSL2, Windows virtualization features, GPU and disk diagnostics.
+- Added v21 deep-probe state, secure nonce-bound reports and project-local atomic persistence.
+
+### Fixed
+
+- Automatically start an adopted stopped toolchain container before validation.
+- When only a compatible local image exists, create and start an application-owned
+  container with a managed project-data mount; never pull or overwrite user containers.
+
 ## [0.2.0] - 2026-07-20
 
 ### Changed
@@ -67,6 +81,7 @@ All notable changes are documented in this file.
 [0.1.3]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.1.3
 [0.1.4]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.1.4
 [0.2.0]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.2.0
+[0.2.1]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.2.1
 [0.1.2]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.1.2
 [0.1.1]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.1.1
 [0.1.0]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.1.0

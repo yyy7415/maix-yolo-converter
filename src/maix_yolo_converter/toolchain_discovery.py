@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import time
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable, Literal
 
 from .config import AppSettings, Device
-from .env_utils import DockerContainer, docker_bind_mounts, list_docker_containers, start_docker_container
+from .env_utils import (
+    DockerContainer, create_app_container_from_image, docker_bind_mounts,
+    list_docker_containers, list_docker_images, start_docker_container,
+)
 from .setup_models import ToolchainStatus
 from .storage import ProjectStorageLayout
 from .toolchain_validation import CommandRunner, ToolchainValidationResult, validate_toolchain_container
@@ -50,6 +54,8 @@ class ToolchainDiscoveryService:
         containers: Callable[[], list[DockerContainer]] = list_docker_containers,
         mounts: Callable[[str], list[tuple[str, str]]] = docker_bind_mounts,
         starter: Callable[[str], tuple[bool, str]] = start_docker_container,
+        images: Callable[[], list[str]] = list_docker_images,
+        creator: Callable[[str, str, str | Path, str], tuple[bool, str]] = create_app_container_from_image,
         runner: CommandRunner | None = None,
     ) -> None:
         self.layout = layout
@@ -57,6 +63,8 @@ class ToolchainDiscoveryService:
         self._containers = containers
         self._mounts = mounts
         self._starter = starter
+        self._images = images
+        self._creator = creator
         self._runner = runner
 
     def discover_all(self, selected: Iterable[Device] = ()) -> dict[Device, ToolchainCapabilityReport]:
@@ -71,15 +79,47 @@ class ToolchainDiscoveryService:
         """Start only containers already adopted by the application."""
         results: dict[Device, tuple[bool, str]] = {}
         adopted = set(self.settings.prepared_devices) | set(self.settings.toolchain_validations)
+        if self.settings.preferred_device in {"MaixCAM", "MaixCAM2"}:
+            adopted.add(self.settings.preferred_device)
         for device in ("MaixCAM", "MaixCAM2"):
             if device not in adopted:
                 continue
             name = self._configured_name(device)
-            container = next((item for item in self._containers() if item.name == name), None)
-            if container is None or container.running:
+            containers = self._containers()
+            container = next((item for item in containers if item.name == name), None)
+            if container is None:
+                image = self._candidate_image(device)
+                if not image:
+                    continue
+                if any(item.running and item.image == image for item in containers):
+                    continue
+                mount_name = "tpu_mlir" if device == "MaixCAM" else "pulsar2"
+                destination = "/workspace" if device == "MaixCAM" else "/workspace/data"
+                results[device] = self._creator(
+                    name, image, self.layout.docker_workspace / mount_name, destination,
+                )
+                continue
+            if container.running:
                 continue
             results[device] = self._starter(name)
         return results
+
+    def _candidate_image(self, device: Device) -> str:
+        images = self._images()
+        validation = dict(self.settings.toolchain_validations.get(device) or {})
+        recorded = str(validation.get("image") or "")
+        if recorded and recorded in images:
+            return recorded
+        if device == "MaixCAM2":
+            matches = [item for item in images if "pulsar2" in item.casefold()]
+        else:
+            matches = [item for item in images if any(token in item.casefold() for token in ("tpuc_dev", "tpu_mlir"))]
+        return sorted(matches, key=self._image_version_key, reverse=True)[0] if matches else ""
+
+    @staticmethod
+    def _image_version_key(image: str) -> tuple[int, ...]:
+        matches = re.findall(r"\d+", image.rpartition(":")[2])
+        return tuple(int(value) for value in matches) if matches else (0,)
 
     def discover(
         self,

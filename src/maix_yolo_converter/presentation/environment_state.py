@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 
-from ..environment_models import EnvironmentSnapshot, ProbePolicy
+from ..environment_models import DeepProbePolicy, EnvironmentSnapshot, ProbePolicy
 from ..environment_service import EnvironmentProbeService
+from ..deep_probe import DeepEnvironmentProbeService
 from ..environment_probe import EnvironmentProbe
 from ..storage import ProjectStorageLayout
 from ..config import AppSettings
@@ -27,11 +28,36 @@ class EnvironmentProbeWorker(QObject):
             self.failed.emit(str(exc))
 
 
+class DeepProbeWorker(QObject):
+    finished = Signal(object)
+    failed = Signal(str)
+
+    def __init__(
+        self,
+        quick_snapshot: EnvironmentSnapshot,
+        service: DeepEnvironmentProbeService,
+        policy: DeepProbePolicy,
+    ) -> None:
+        super().__init__()
+        self.quick_snapshot = quick_snapshot
+        self.service = service
+        self.policy = policy
+
+    @Slot()
+    def run(self) -> None:
+        try:
+            self.finished.emit(self.service.probe(self.quick_snapshot, self.policy))
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
 class EnvironmentStateStore(QObject):
     """Shared state boundary; pages never probe Python or Docker themselves."""
 
     snapshotChanged = Signal(object)
     probeFailed = Signal(str)
+    deepProbeFinished = Signal(object)
+    deepProbeFailed = Signal(str)
 
     def __init__(self, layout: ProjectStorageLayout, settings: AppSettings, settings_path=None, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -41,7 +67,7 @@ class EnvironmentStateStore(QObject):
         self.snapshot: EnvironmentSnapshot | None = None
         self.legacy_snapshot = None
         self.thread: QThread | None = None
-        self.worker: EnvironmentProbeWorker | None = None
+        self.worker: EnvironmentProbeWorker | DeepProbeWorker | None = None
         self._closing = False
         # Loading is read-only and gives pages a consistent last-known view
         # before the user explicitly requests a fresh probe.
@@ -79,6 +105,38 @@ class EnvironmentStateStore(QObject):
         thread.started.connect(worker.run)
         worker.finished.connect(self.publish)
         worker.failed.connect(self.probeFailed)
+        worker.finished.connect(thread.quit)
+        worker.failed.connect(thread.quit)
+        thread.finished.connect(worker.deleteLater)
+        thread.finished.connect(self._clear_thread)
+        thread.finished.connect(thread.deleteLater)
+        thread.start()
+
+    def refresh_deep(self, policy: DeepProbePolicy | None = None) -> None:
+        if self.busy or self._closing:
+            return
+        quick = self.snapshot
+        if quick is None:
+            quick = EnvironmentProbeService(self.layout, self.settings).probe(
+                ProbePolicy(persist_snapshot=True)
+            )
+        configured = dict(self.settings.deep_probe_policy or {})
+        selected_policy = policy or DeepProbePolicy(**{
+            key: value for key, value in configured.items()
+            if key in DeepProbePolicy.__dataclass_fields__
+        })
+        thread = QThread(self)
+        worker = DeepProbeWorker(
+            quick,
+            DeepEnvironmentProbeService(self.layout, self.settings),
+            selected_policy,
+        )
+        self.thread, self.worker = thread, worker
+        worker.moveToThread(thread)
+        thread.started.connect(worker.run)
+        worker.finished.connect(self.publish)
+        worker.finished.connect(self.deepProbeFinished)
+        worker.failed.connect(self.deepProbeFailed)
         worker.finished.connect(thread.quit)
         worker.failed.connect(thread.quit)
         thread.finished.connect(worker.deleteLater)

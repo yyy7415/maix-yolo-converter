@@ -174,6 +174,58 @@ def list_docker_containers() -> list[DockerContainer]:
     return []
 
 
+def list_docker_images() -> list[str]:
+    try:
+        proc = subprocess.run(
+            ["docker", "images", "--format", "{{.Repository}}:{{.Tag}}"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=12,
+        )
+        if proc.returncode == 0:
+            return [line.strip() for line in proc.stdout.splitlines() if line.strip() and not line.endswith(":<none>")]
+    except Exception:
+        pass
+    return []
+
+
+def create_app_container_from_image(
+    name: str,
+    image: str,
+    source: str | Path,
+    destination: str,
+    timeout: float = 25.0,
+) -> tuple[bool, str]:
+    """Create and start one application-owned container from a local image.
+
+    Existing containers are never replaced or removed. The caller must choose
+    a deterministic application container name and a managed mount source.
+    """
+    if docker_container(name) is not None:
+        return False, f"容器名已被占用：{name}"
+    mount_source = Path(source).resolve()
+    mount_source.mkdir(parents=True, exist_ok=True)
+    command = [
+        "docker", "create", "--name", name,
+        "--mount", f"type=bind,source={mount_source},target={destination}",
+        "--entrypoint", "sh", image, "-lc", "while :; do sleep 3600; done",
+    ]
+    try:
+        created = subprocess.run(
+            command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
+        )
+        if created.returncode != 0:
+            return False, (created.stderr or created.stdout or "docker create 失败").strip()
+        started = subprocess.run(
+            ["docker", "start", name], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=timeout,
+        )
+        if started.returncode != 0:
+            subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=timeout)
+            return False, (started.stderr or started.stdout or "docker start 失败").strip()
+        return True, f"已从本地镜像 {image} 创建并启动 {name}"
+    except Exception as exc:
+        return False, str(exc)
+
+
 def docker_container_status(name: str, containers: list[DockerContainer] | None = None) -> str:
     containers = containers if containers is not None else list_docker_containers()
     for container in containers:

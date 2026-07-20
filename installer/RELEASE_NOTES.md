@@ -1,7 +1,6 @@
-# Maix YOLO Converter v0.2.0
+# Maix YOLO Converter v0.2.1
 
-This is the first public prerelease of the MaixCAM / MaixCAM2 YOLO desktop
-workflow.
+This prerelease updates the MaixCAM / MaixCAM2 YOLO desktop workflow.
 
 This update validates all task-specific Python modules, loads PT metadata in
 the configured conversion Python, includes dill checkpoint compatibility, and
@@ -11,11 +10,11 @@ It also discovers arbitrary Pulsar2/tpu-mlir container names by command
 capability, supports newer Pulsar2 releases without requiring a fixed 7.0
 version, and queues required-action dialogs so they appear promptly.
 
-Version 0.2.0 unifies environment detection across the launcher, setup wizard,
-settings, training, annotation and conversion pages. Detection writes an
-atomic project-local snapshot and only starts already-adopted containers when
-the configured probe policy allows it; it never pulls images or installs
-packages during probing.
+Version 0.2.1 adds an optional UAC-elevated read-only system probe for Docker
+Desktop, Docker Engine, WSL2, virtualization features, GPU and disk state. The
+main GUI remains unelevated. Adopted stopped containers are started before
+validation; if only a compatible local image exists, the application creates a
+managed container with a project-local mount without pulling an image.
 
 ## Before installing
 
