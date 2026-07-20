@@ -2,6 +2,18 @@
 
 All notable changes are documented in this file.
 
+## [0.2.2] - 2026-07-20
+
+### Fixed
+
+- Run MaixCAM2 Pulsar2 capability checks and Docker conversion commands with
+  non-login shells so the container's configured Python environment remains active.
+- Report Pulsar2 import failures instead of inferring readiness from an image tag.
+- Copy generated `npu_config.json` and `vnpu_config.json` into the container
+  work directory before invoking `pulsar2 build`.
+- Migrate only the old default MaixCAM2 Docker template to the corrected shell
+  form while preserving user-defined templates.
+
 ## [0.2.1] - 2026-07-20
 
 ### Added
@@ -82,6 +94,7 @@ All notable changes are documented in this file.
 [0.1.4]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.1.4
 [0.2.0]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.2.0
 [0.2.1]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.2.1
+[0.2.2]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.2.2
 [0.1.2]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.1.2
 [0.1.1]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.1.1
 [0.1.0]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.1.0

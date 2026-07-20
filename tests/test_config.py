@@ -1,6 +1,6 @@
 ﻿from pathlib import Path
 
-from maix_yolo_converter.config import AppSettings, DEFAULT_CLIP_MODEL, DEFAULT_MAIXCAM2_DOCKER_TEMPLATE, DEFAULT_MAIXCAM2_TEMPLATE, DEFAULT_MAIXCAM_DOCKER_TEMPLATE, DEFAULT_MAIXCAM_TEMPLATE, DEFAULT_TRAIN_ULTRALYTICS, DEFAULT_TRAIN_YOLOV5, OLD_DEFAULT_TRAIN_ULTRALYTICS, PREVIOUS_DEFAULT_TRAIN_ULTRALYTICS, SUPPORTED_YOLO_TYPES, load_settings, save_settings
+from maix_yolo_converter.config import AppSettings, DEFAULT_CLIP_MODEL, DEFAULT_MAIXCAM2_DOCKER_TEMPLATE, DEFAULT_MAIXCAM2_TEMPLATE, DEFAULT_MAIXCAM_DOCKER_TEMPLATE, DEFAULT_MAIXCAM_TEMPLATE, DEFAULT_TRAIN_ULTRALYTICS, DEFAULT_TRAIN_YOLOV5, OLD_DEFAULT_MAIXCAM2_DOCKER_TEMPLATE, OLD_DEFAULT_TRAIN_ULTRALYTICS, PREVIOUS_DEFAULT_TRAIN_ULTRALYTICS, SUPPORTED_YOLO_TYPES, load_settings, save_settings
 
 
 def test_settings_migration_updates_templates(monkeypatch, tmp_path: Path):
@@ -13,14 +13,14 @@ templates:
   maixcam2: old-maixcam2
 """, encoding="utf-8")
     settings = load_settings(path)
-    assert settings.settings_version == 21
+    assert settings.settings_version == 22
     assert settings.output_mode == "model_workspace"
     assert settings.workspace_directory_name == "maix_yolo_workspace"
     assert settings.theme_mode == "night"
     assert settings.templates.maixcam == DEFAULT_MAIXCAM_TEMPLATE
     assert settings.templates.maixcam2 == DEFAULT_MAIXCAM2_TEMPLATE
     saved = path.read_text(encoding="utf-8")
-    assert "settings_version: 21" in saved
+    assert "settings_version: 22" in saved
     assert settings.data_root == str((tmp_path / "maix_yolo_data").resolve())
     assert settings.output_dir == str((tmp_path / "maix_yolo_data" / "outputs").resolve())
     assert "theme_mode: night" in saved
@@ -36,13 +36,36 @@ def test_default_templates_include_required_flags():
     assert "{vnpu_config_path}" in s.templates.maixcam2
     assert "docker exec" in s.templates.maixcam_docker
     assert "docker exec" in s.templates.maixcam2_docker
+    assert "bash -c" in s.templates.maixcam2_docker
+    assert "bash -lc" not in s.templates.maixcam2_docker
+
+
+def test_v21_migrates_only_old_pulsar2_default_template(tmp_path: Path):
+    old_path = tmp_path / "old.yaml"
+    old_path.write_text(
+        "settings_version: 21\ntemplates:\n  maixcam2_docker: "
+        + repr(OLD_DEFAULT_MAIXCAM2_DOCKER_TEMPLATE)
+        + "\n",
+        encoding="utf-8",
+    )
+    migrated = load_settings(old_path)
+    assert migrated.settings_version == 22
+    assert migrated.templates.maixcam2_docker == DEFAULT_MAIXCAM2_DOCKER_TEMPLATE
+
+    custom_path = tmp_path / "custom.yaml"
+    custom_path.write_text(
+        "settings_version: 21\ntemplates:\n  maixcam2_docker: custom-pulsar2-command\n",
+        encoding="utf-8",
+    )
+    custom = load_settings(custom_path)
+    assert custom.templates.maixcam2_docker == "custom-pulsar2-command"
 
 
 def test_settings_v5_adds_training_defaults(tmp_path: Path):
     path = tmp_path / "settings.yaml"
     path.write_text("settings_version: 3\ntemplates: {}\n", encoding="utf-8")
     settings = load_settings(path)
-    assert settings.settings_version == 21
+    assert settings.settings_version == 22
     assert settings.annotation_box_threshold == 0.35
     assert settings.annotation_grounding_model == "IDEA-Research/grounding-dino-tiny"
     assert settings.theme_mode == "night"
@@ -119,7 +142,7 @@ def test_settings_v19_to_v20_preserves_toolchain_records(tmp_path: Path):
         encoding="utf-8",
     )
     settings = load_settings(path)
-    assert settings.settings_version == 21
+    assert settings.settings_version == 22
     assert settings.toolchain_validations["MaixCAM2"]["container"] == "objective_poitra"
     assert settings.toolchain_validations["MaixCAM2"]["fingerprint"] == "abc"
     assert settings.environment_snapshot_schema == 1

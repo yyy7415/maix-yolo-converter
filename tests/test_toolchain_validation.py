@@ -69,3 +69,31 @@ def test_maixcam_missing_chip_enumeration_is_not_a_false_negative():
     )))
     assert result.ready
     assert result.capability_state == "first_conversion"
+
+
+def test_maixcam2_validation_preserves_container_path_with_non_login_shell():
+    commands: list[list[str]] = []
+    outputs = iter((
+        (0, "/opt/pulsar2/pulsar2"),
+        (0, "Pulsar2 7.0"),
+        (0, "build --target_hardware AX620E"),
+    ))
+
+    def runner(command, _timeout):
+        commands.append(command)
+        return next(outputs)
+
+    result = validate_toolchain_container("MaixCAM2", "maix-yolo-pulsar2-v7", "pulsar2:7.0", runner)
+
+    assert result.ready
+    assert all(command[3:5] == ["sh", "-c"] for command in commands)
+
+
+def test_maixcam2_import_failure_is_reported_as_toolchain_failure():
+    result = validate_toolchain_container("MaixCAM2", "broken-pulsar", "pulsar2:7.0", _runner((
+        (0, "/opt/pulsar2/pulsar2"),
+        (1, "ModuleNotFoundError: No module named 'google.protobuf'"),
+    )))
+    assert not result.ready
+    assert "容器内 Pulsar2 Python 导入失败" in result.detail
+    assert "google.protobuf" in result.detail

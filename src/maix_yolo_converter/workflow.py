@@ -297,7 +297,7 @@ def preflight_conversion(request: ConversionRequest, settings: AppSettings, auto
             return ConversionPreflightResult(None, errors, notices, warnings)
         notices.append(f"已自动启动 Docker 容器：{container_name}")
     docker_tools = ["pulsar2"] if request.device == "MaixCAM2" else native_tools
-    statuses = docker_exec_check(container_name, docker_tools)
+    statuses = docker_exec_check(container_name, docker_tools, login=request.device != "MaixCAM2")
     missing = [f"{tool}: {statuses.get(tool, 'MISSING')}" for tool in docker_tools if statuses.get(tool, "MISSING").startswith(("MISSING", "ERROR"))]
     if missing:
         errors.append(f"Docker 容器 {container_name} 工具链不可用：{'；'.join(missing)}")
@@ -378,10 +378,13 @@ def docker_input_sync_commands(
     docker_onnx_path: str,
     docker_test_image: str,
     docker_calib_dir: str,
+    extra_files: tuple[tuple[Path, str], ...] = (),
 ) -> list[str]:
     assert_safe_docker_workdir(workdir)
     commands = [f'docker exec {container} bash -lc "rm -rf {workdir} && mkdir -p {workdir} {docker_calib_dir}"']
     commands.append(f"docker cp {quote_docker_cp_path(onnx_path)} {container}:{docker_onnx_path}")
+    for local_path, docker_path_value in extra_files:
+        commands.append(f"docker cp {quote_docker_cp_path(local_path)} {container}:{docker_path_value}")
     if test_image:
         commands.append(f"docker cp {quote_docker_cp_path(test_image)} {container}:{docker_test_image}")
     if calib_dir:
@@ -433,6 +436,10 @@ def preview_docker_sync_commands(
         str(variables["docker_onnx_path"]),
         docker_test_image,
         str(variables["docker_calib_dir"]),
+        (
+            (output_dir / "npu_config.json", str(variables["docker_npu_config_path"])),
+            (output_dir / "vnpu_config.json", str(variables["docker_vnpu_config_path"])),
+        ) if request.device == "MaixCAM2" else (),
     )
     outputs = docker_output_sync_commands(container, request, output_dir, variables)
     return inputs, outputs
@@ -464,6 +471,15 @@ def sync_inputs_to_docker(
         raise RuntimeError(f"Docker 同步失败：校准目录内没有图片：{request.calib_dir}")
 
     docker_calib_dir = str(variables["docker_calib_dir"])
+    extra_files: tuple[tuple[Path, str], ...] = ()
+    if request.device == "MaixCAM2":
+        extra_files = (
+            (output_dir / "npu_config.json", str(variables["docker_npu_config_path"])),
+            (output_dir / "vnpu_config.json", str(variables["docker_vnpu_config_path"])),
+        )
+        missing_configs = [str(local) for local, _remote in extra_files if not local.is_file()]
+        if missing_configs:
+            raise RuntimeError("Pulsar2 配置文件尚未生成：" + "、".join(missing_configs))
     commands = docker_input_sync_commands(
         container,
         workdir,
@@ -473,6 +489,7 @@ def sync_inputs_to_docker(
         str(variables["docker_onnx_path"]),
         str(variables["docker_test_image"]),
         docker_calib_dir,
+        extra_files,
     )
     log("\n[Docker 同步] 正在同步 ONNX、测试图和校准集到容器...\n")
     for command in commands:
@@ -687,13 +704,18 @@ class ConverterService:
                     output_scheme = selected_recommendation.scheme
 
             variables = build_variables(request, self.settings, output_dir, onnx_path, onnx_info, mud_path)
+            output_names = str(variables["output_names"])
+            if request.device == "MaixCAM2":
+                # Pulsar2 reads these files inside the container. Create them
+                # before Docker input synchronization so both local and Docker
+                # backends use the same generated configuration.
+                write_pulsar2_configs(output_dir, request, output_names)
             if variables["device_backend"] == "docker":
                 docker_sync_commands = sync_inputs_to_docker(self.runner, request, self.settings, output_dir, onnx_path, variables, log) if request.run_commands else []
                 commands.extend(docker_sync_commands)
                 variables = build_variables(request, self.settings, output_dir, onnx_path, onnx_info, mud_path)
             output_names = str(variables["output_names"])
             if request.device == "MaixCAM2":
-                write_pulsar2_configs(output_dir, request, output_names)
                 command_template = self.settings.templates.maixcam2_docker if variables["device_backend"] == "docker" else self.settings.templates.maixcam2
             else:
                 command_template = self.settings.templates.maixcam_docker if variables["device_backend"] == "docker" else self.settings.templates.maixcam

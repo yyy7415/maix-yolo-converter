@@ -490,7 +490,7 @@ namespace MaixYoloConverterLauncher
                 json.Append("\n  \"completed_at\": \"").Append(DateTime.UtcNow.ToString("o")).Append("\",");
                 json.Append("\n  \"elevated\": ").Append(elevated ? "true" : "false").Append(',');
                 json.Append("\n  \"uac_result\": \"").Append(elevated ? "accepted" : "not_elevated").Append("\",");
-                json.Append("\n  \"helper_version\": \"0.2.1\",");
+                json.Append("\n  \"helper_version\": \"0.2.2\",");
                 json.Append("\n  \"permissions\": {\"data_root_exists\": ").Append(Directory.Exists(dataRoot) ? "true" : "false").Append("},");
                 json.Append("\n  \"evidence\": [\n");
                 for (int index = 0; index < evidence.Count; index++)

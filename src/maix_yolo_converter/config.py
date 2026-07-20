@@ -16,7 +16,7 @@ Backend = Literal["auto", "native", "docker"]
 ThemeMode = Literal["night", "day"]
 SUPPORTED_YOLO_TYPES: list[YoloType] = ["yolov5", "yolov8", "yolo11", "yolo26"]
 ULTRALYTICS_YOLO_TYPES: set[YoloType] = {"yolov8", "yolo11", "yolo26"}
-CURRENT_SETTINGS_VERSION = 21
+CURRENT_SETTINGS_VERSION = 22
 OLD_DEFAULT_CLIP_MODEL = "openai/clip-vit-base-patch32"
 DEFAULT_CLIP_MODEL = "laion/CLIP-ViT-B-32-laion2B-s34B-b79K"
 
@@ -106,13 +106,17 @@ DEFAULT_MAIXCAM_DOCKER_TEMPLATE = (
     "--tolerance 0.85,0.45 --model {docker_cvimodel_path}\""
 )
 
-DEFAULT_MAIXCAM2_DOCKER_TEMPLATE = (
+OLD_DEFAULT_MAIXCAM2_DOCKER_TEMPLATE = (
     "docker exec {maixcam2_docker_container} bash -lc \"mkdir -p {docker_output_dir}/pulsar2_npu {docker_output_dir}/pulsar2_vnpu && "
     "cd {docker_output_dir} && "
     "{pulsar2_cmd} build --target_hardware AX620E --input {docker_onnx_path} "
     "--output_dir {docker_npu_output_dir} --config {docker_npu_config_path} && "
     "{pulsar2_cmd} build --target_hardware AX620E --input {docker_onnx_path} "
     "--output_dir {docker_vnpu_output_dir} --config {docker_vnpu_config_path}\""
+)
+
+DEFAULT_MAIXCAM2_DOCKER_TEMPLATE = OLD_DEFAULT_MAIXCAM2_DOCKER_TEMPLATE.replace(
+    " bash -lc \"", " bash -c \"", 1,
 )
 
 
@@ -389,6 +393,16 @@ def _migrate_settings_data(data: dict[str, Any], project_root: Path | None = Non
             "allow_system_mutation": False,
             "timeout_seconds": 60.0,
         })
+        data["settings_version"] = CURRENT_SETTINGS_VERSION
+        changed = True
+    if version < 22:
+        templates = dict(data.get("templates") or {})
+        existing = templates.get("maixcam2_docker")
+        if existing is None:
+            templates["maixcam2_docker"] = DEFAULT_MAIXCAM2_DOCKER_TEMPLATE
+        elif existing == OLD_DEFAULT_MAIXCAM2_DOCKER_TEMPLATE:
+            templates["maixcam2_docker"] = DEFAULT_MAIXCAM2_DOCKER_TEMPLATE
+        data["templates"] = templates
         data["settings_version"] = CURRENT_SETTINGS_VERSION
         changed = True
     return data, changed

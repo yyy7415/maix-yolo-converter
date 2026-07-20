@@ -277,13 +277,19 @@ def start_docker_container(container: str, timeout: float = 20.0) -> tuple[bool,
         return False, str(exc)
 
 
-def docker_exec_check(container: str, commands: list[str], shell: str = "bash") -> dict[str, str]:
+def docker_exec_check(
+    container: str,
+    commands: list[str],
+    shell: str = "bash",
+    *,
+    login: bool = True,
+) -> dict[str, str]:
     joined = " && ".join(f"(which {cmd} || command -v {cmd} || find / -type f -name {cmd} 2>/dev/null | head -1)" for cmd in commands)
-    shell_cmd = ["docker", "exec", container, shell, "-lc", joined]
+    shell_cmd = ["docker", "exec", container, shell, "-lc" if login else "-c", joined]
     try:
         proc = subprocess.run(shell_cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
         if proc.returncode != 0 and shell == "bash":
-            return docker_exec_check(container, commands, shell="sh")
+            return docker_exec_check(container, commands, shell="sh", login=login)
         if proc.returncode != 0:
             msg = (proc.stderr or proc.stdout or "MISSING").strip()
             return {cmd: f"MISSING ({msg})" for cmd in commands}
@@ -307,7 +313,7 @@ def check_docker_toolchains(maixcam_container: str = "maix-yolo-maixcam-v3-2", m
         for cmd, status in docker_exec_check(maixcam_container, ["model_transform.py", "run_calibration.py", "model_deploy.py"]).items():
             result[f"{maixcam_container}:{cmd}"] = status
     if result[f"container:{maixcam2_container}"] == "RUNNING":
-        for cmd, status in docker_exec_check(maixcam2_container, ["pulsar2"]).items():
+        for cmd, status in docker_exec_check(maixcam2_container, ["pulsar2"], login=False).items():
             result[f"{maixcam2_container}:{cmd}"] = status
     # Keep the legacy keys for diagnostics compatibility, but also expose all
     # running containers so callers can discover arbitrary user-chosen names.
@@ -315,8 +321,10 @@ def check_docker_toolchains(maixcam_container: str = "maix-yolo-maixcam-v3-2", m
         if not container.running or container.name in {maixcam_container, maixcam2_container}:
             continue
         for cmd, status in docker_exec_check(
-            container.name, ["model_transform.py", "run_calibration.py", "model_deploy.py", "pulsar2"],
+            container.name, ["model_transform.py", "run_calibration.py", "model_deploy.py"],
         ).items():
+            result[f"{container.name}:{cmd}"] = status
+        for cmd, status in docker_exec_check(container.name, ["pulsar2"], login=False).items():
             result[f"{container.name}:{cmd}"] = status
     return result
 
@@ -337,7 +345,7 @@ def docker_toolchain_available(device: str, maixcam_container: str = "maix-yolo-
         containers = list_docker_containers()
         return any(
             container.running and (
-                status := docker_exec_check(container.name, ["pulsar2"]).get("pulsar2", "")
+                status := docker_exec_check(container.name, ["pulsar2"], login=False).get("pulsar2", "")
             ) and not status.startswith(("MISSING", "ERROR"))
             for container in containers
         )

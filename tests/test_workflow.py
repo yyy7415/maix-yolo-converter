@@ -152,7 +152,7 @@ def test_workflow_docker_syncs_inputs_before_convert_and_outputs_after(tmp_path:
     monkeypatch.setattr(
         workflow,
         "docker_exec_check",
-        lambda _name, commands: {command: f"/usr/bin/{command}" for command in commands},
+        lambda _name, commands, **_kwargs: {command: f"/usr/bin/{command}" for command in commands},
     )
     runner = RecordingRunner()
     req = ConversionRequest(
@@ -246,6 +246,34 @@ def test_preview_docker_sync_commands_are_staged_and_safe(tmp_path: Path):
     assert any("tiny.cvimodel" in command for command in outputs)
 
 
+def test_maixcam2_docker_sync_includes_pulsar2_config_files(tmp_path: Path):
+    onnx_path = create_tiny_onnx(tmp_path / "tiny.onnx")
+    output_dir = tmp_path / "outputs"
+    output_dir.mkdir()
+    npu = output_dir / "npu_config.json"
+    vnpu = output_dir / "vnpu_config.json"
+    npu.write_text("{}", encoding="utf-8")
+    vnpu.write_text("{}", encoding="utf-8")
+    calib_dir = tmp_path / "calib"
+    calib_dir.mkdir()
+    image = calib_dir / "sample.jpg"
+    image.write_bytes(b"x")
+    settings = AppSettings(output_dir=str(output_dir), maixcam2_backend="docker")
+    request = ConversionRequest(
+        input_model=onnx_path, device="MaixCAM2", yolo_type="yolov8",
+        input_width=640, input_height=480, labels_text="cat",
+        calib_dir=calib_dir, test_image=image, run_commands=False,
+    )
+    variables = build_variables(request, settings, output_dir, onnx_path, None, output_dir / "model.mud")
+    commands = workflow.docker_input_sync_commands(
+        "maix-yolo-pulsar2-v7", str(variables["docker_workdir"]), onnx_path, image, calib_dir,
+        str(variables["docker_onnx_path"]), str(variables["docker_test_image"]), str(variables["docker_calib_dir"]),
+        ((npu, str(variables["docker_npu_config_path"])), (vnpu, str(variables["docker_vnpu_config_path"]))),
+    )
+    assert any("npu_config.json" in command for command in commands)
+    assert any("vnpu_config.json" in command for command in commands)
+
+
 def test_preflight_blocks_missing_auto_backend_before_commands(tmp_path: Path, monkeypatch):
     model = tmp_path / "model.onnx"
     model.write_bytes(b"x")
@@ -274,7 +302,7 @@ def test_preflight_uses_unified_adopted_container_mapping(tmp_path: Path, monkey
     })
     monkeypatch.setattr(workflow, "docker_container", lambda name: seen.append(name) or DockerContainer("id", name, "pulsar2:8", "Up"))
     monkeypatch.setattr(workflow, "docker_bind_mounts", lambda _name: [])
-    monkeypatch.setattr(workflow, "docker_exec_check", lambda _name, _commands: {"pulsar2": "/opt/pulsar2/pulsar2"})
+    monkeypatch.setattr(workflow, "docker_exec_check", lambda _name, _commands, **_kwargs: {"pulsar2": "/opt/pulsar2/pulsar2"})
     settings = AppSettings(
         maixcam2_backend="docker", maixcam2_docker_container="legacy-default",
         toolchain_containers={"MaixCAM": "tpu", "MaixCAM2": "adopted-pulsar"},
@@ -493,7 +521,7 @@ def test_preflight_starts_safe_stopped_container(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(workflow, "docker_bind_mounts", lambda _name: [(str(tmp_path / "docker_workspace"), "/workspace")])
     start = Mock(return_value=(True, ""))
     monkeypatch.setattr(workflow, "start_docker_container", start)
-    monkeypatch.setattr(workflow, "docker_exec_check", lambda *_args: {
+    monkeypatch.setattr(workflow, "docker_exec_check", lambda *_args, **_kwargs: {
         "model_transform.py": "/opt/model_transform.py",
         "run_calibration.py": "/opt/run_calibration.py",
         "model_deploy.py": "/opt/model_deploy.py",

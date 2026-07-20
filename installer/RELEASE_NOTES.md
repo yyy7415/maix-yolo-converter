@@ -1,4 +1,4 @@
-# Maix YOLO Converter v0.2.1
+# Maix YOLO Converter v0.2.2
 
 This prerelease updates the MaixCAM / MaixCAM2 YOLO desktop workflow.
 
@@ -15,6 +15,10 @@ Desktop, Docker Engine, WSL2, virtualization features, GPU and disk state. The
 main GUI remains unelevated. Adopted stopped containers are started before
 validation; if only a compatible local image exists, the application creates a
 managed container with a project-local mount without pulling an image.
+
+Version 0.2.2 fixes Pulsar2 containers whose login shell hides the configured
+Python environment and synchronizes generated NPU/VNPU configuration files
+into the Docker work directory before conversion.
 
 ## Before installing
 

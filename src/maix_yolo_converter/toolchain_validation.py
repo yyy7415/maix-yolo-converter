@@ -83,7 +83,7 @@ def validate_toolchain_container(
             "P=$(command -v pulsar2 || true); "
             "for C in /opt/pulsar2/pulsar2 /opt/pulsar2/bin/pulsar2 /usr/local/bin/pulsar2; do "
             "test -n \"$P\" && break; test -x \"$C\" && P=$C; done; "
-            "($P --version 2>&1 || $P version 2>&1 || true)",
+            "if \"$P\" --version 2>&1; then exit 0; fi; \"$P\" version 2>&1",
             "P=$(command -v pulsar2 || true); "
             "for C in /opt/pulsar2/pulsar2 /opt/pulsar2/bin/pulsar2 /usr/local/bin/pulsar2; do "
             "test -n \"$P\" && break; test -x \"$C\" && P=$C; done; $P build --help 2>&1",
@@ -93,12 +93,16 @@ def validate_toolchain_container(
         target_token = "ax620e"
         label = "Pulsar2"
     outputs: list[str] = []
+    shell_args = ["sh", "-c"] if device == "MaixCAM2" else ["sh", "-lc"]
     for index, script in enumerate(checks):
-        code, output = run(["docker", "exec", container, "sh", "-lc", script], 30.0)
+        code, output = run(["docker", "exec", container, *shell_args, script], 30.0)
         outputs.append(output)
         if code != 0:
+            detail = output or f"能力检查 {index + 1} 失败"
+            if "ModuleNotFoundError" in detail or "ImportError" in detail:
+                detail = f"容器内 Pulsar2 Python 导入失败（使用 sh -c 保留镜像 PATH）：{detail}"
             return ToolchainValidationResult(
-                False, detail=output or f"能力检查 {index + 1} 失败",
+                False, detail=detail,
                 evidence=tuple(outputs),
             )
     help_text = outputs[-1].casefold()
