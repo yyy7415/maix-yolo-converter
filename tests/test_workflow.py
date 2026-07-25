@@ -45,8 +45,19 @@ def test_workflow_mock_maixcam_package(tmp_path: Path, monkeypatch):
     assert "type = cvimodel" in result.mud_path.read_text(encoding="utf-8")
 
 
-def test_workflow_dry_maixcam2_package(tmp_path: Path):
-    onnx_path = create_tiny_onnx(tmp_path / "tiny.onnx")
+def test_workflow_dry_maixcam2_package(tmp_path: Path, monkeypatch):
+    onnx_path = create_yolov8_like_onnx(tmp_path / "tiny.onnx")
+    calib_dir = tmp_path / "calib"
+    calib_dir.mkdir()
+    (calib_dir / "sample.jpg").write_bytes(b"test image")
+    monkeypatch.setattr(
+        workflow,
+        "prepare_onnx_outputs",
+        lambda source, target, _inputs, _outputs: (
+            target.write_bytes(source.read_bytes()) and target
+        ),
+    )
+    monkeypatch.setattr(workflow, "validate_prepared_graph_outputs", lambda *_args: [])
     settings = AppSettings(output_dir=str(tmp_path / "outputs"))
     req = ConversionRequest(
         input_model=onnx_path,
@@ -55,6 +66,7 @@ def test_workflow_dry_maixcam2_package(tmp_path: Path):
         input_width=640,
         input_height=480,
         labels_text="cat",
+        calib_dir=calib_dir,
         run_commands=False,
     )
     result = ConverterService(settings).convert(req)
@@ -126,7 +138,7 @@ npz compare FAILED.
 
 
 def test_workflow_docker_syncs_inputs_before_convert_and_outputs_after(tmp_path: Path, monkeypatch):
-    onnx_path = create_tiny_onnx(tmp_path / "tiny.onnx")
+    onnx_path = create_yolov8_like_onnx(tmp_path / "tiny.onnx")
     calib_dir = tmp_path / "calib"
     calib_dir.mkdir()
     test_img = calib_dir / "test.jpg"

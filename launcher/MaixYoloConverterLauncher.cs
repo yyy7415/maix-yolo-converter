@@ -69,6 +69,16 @@ namespace MaixYoloConverterLauncher
                 if (dataRoot == null) return 2;
             }
 
+            Directory.CreateDirectory(Path.Combine(dataRoot, "config"));
+            Directory.CreateDirectory(Path.Combine(dataRoot, "cache"));
+            Directory.CreateDirectory(Path.Combine(dataRoot, "temp"));
+
+            if (!diagnostic)
+            {
+                PythonCandidate fast = DiscoverFastPythonCandidate(dataRoot);
+                if (fast != null) return LaunchBootstrap(projectRoot, dataRoot, fast);
+            }
+
             var candidates = DiscoverPythonCandidates(projectRoot, dataRoot);
             if (diagnostic)
             {
@@ -76,10 +86,6 @@ namespace MaixYoloConverterLauncher
                 WriteDiagnostics(output, projectRoot, dataRoot, candidates);
                 return candidates.Any(x => x.BasicValid) ? 0 : 2;
             }
-
-            Directory.CreateDirectory(Path.Combine(dataRoot, "config"));
-            Directory.CreateDirectory(Path.Combine(dataRoot, "cache"));
-            Directory.CreateDirectory(Path.Combine(dataRoot, "temp"));
 
             // The launcher only selects a runnable interpreter. Complete
             // dependency and toolchain validation belongs to Python's
@@ -204,6 +210,27 @@ namespace MaixYoloConverterLauncher
                     "MaixYoloConverter 启动失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return 1;
             }
+        }
+
+        private static PythonCandidate DiscoverFastPythonCandidate(string dataRoot)
+        {
+            var raw = new List<KeyValuePair<string, string>>();
+            AddCandidate(raw, ReadBootstrapPython(Path.Combine(dataRoot, "config", "bootstrap.json")), "saved bootstrap");
+            foreach (string value in ReadSettingsPythons(Path.Combine(dataRoot, "config", "settings.yaml")))
+                AddCandidate(raw, value, "saved runtime settings");
+            AddCandidate(raw, Environment.GetEnvironmentVariable("MAIX_YOLO_PYTHON"), "MAIX_YOLO_PYTHON");
+            AddCandidate(raw, Path.Combine(dataRoot, "envs", "converter", "Scripts", "python.exe"), "managed converter environment");
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in raw)
+            {
+                string path;
+                try { path = Path.GetFullPath(item.Key.Trim()); } catch { continue; }
+                if (!seen.Add(path)) continue;
+                PythonCandidate candidate = InspectPython(path, item.Value);
+                if (candidate.BasicValid) return candidate;
+            }
+            return null;
         }
 
         private static List<PythonCandidate> DiscoverPythonCandidates(string projectRoot, string dataRoot)

@@ -1,13 +1,15 @@
 ﻿from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
+import time
 import webbrowser
 from pathlib import Path
 
 from PySide6.QtCore import QProcess, QSize, QThread, QTimer, Qt
-from PySide6.QtGui import QColor, QCloseEvent, QKeySequence, QShortcut, QTextCursor
+from PySide6.QtGui import QColor, QCloseEvent, QIcon, QKeySequence, QShortcut, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -43,6 +45,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..analysis_dependencies import analysis_install_args, check_analysis_dependencies
+from ..compatibility import model_type_selection_errors, validate_onnx_conversion
 from ..config import AppSettings, DEFAULT_MAIXCAM2_DOCKER_TEMPLATE, DEFAULT_MAIXCAM2_TEMPLATE, DEFAULT_MAIXCAM_DOCKER_TEMPLATE, DEFAULT_MAIXCAM_TEMPLATE, DEFAULT_PT_EXPORT_ULTRALYTICS, DEFAULT_PT_EXPORT_YOLOV5, DEFAULT_TRAIN_ULTRALYTICS, DEFAULT_TRAIN_YOLOV5, SUPPORTED_YOLO_TYPES, load_runtime_settings, save_settings
 from ..env_utils import list_conda_envs, test_python_environment
 from ..environment_probe import environment_ready_for
@@ -55,7 +58,7 @@ from ..pt_utils import PtInfo
 from ..pt_inspection import PtInspectionService
 from ..recommender import RecommendationResult, recommend_outputs
 from ..pretrained_models import PretrainedModelManager
-from ..storage import ProjectStorageLayout, StoragePolicy, StoragePolicyError, configure_runtime_environment, storage_usage_summary
+from ..storage import ProjectStorageLayout, StoragePolicy, StoragePolicyError, StorageUsageSummary, configure_runtime_environment
 from ..storage_cleanup import StorageCleanupService
 from ..dataset_merge import DatasetMergeService
 from ..templates import render_template
@@ -75,7 +78,7 @@ from .notifications import DialogPresenter
 from .environment_state import EnvironmentStateStore
 from .theme import theme_tokens
 from .widgets import CollapsibleContextPanel, DropLineEdit, NextActionBanner, WrappedLabelController, icon
-from .workers import ConvertWorker, ModelPrepareWorker, ParseWorker, StorageCleanupScanWorker, StorageCleanupWorker, TrainWorker
+from .workers import ConvertWorker, ModelPrepareWorker, ParseWorker, StorageCleanupScanWorker, StorageCleanupWorker, StorageSummaryWorker, TrainWorker
 
 
 class MainWindow(QMainWindow):
@@ -2901,10 +2904,68 @@ class MainWindow(QMainWindow):
         self.storage_layout.ensure()
         os.startfile(self.storage_layout.root)  # type: ignore[attr-defined]
 
-    def _refresh_storage_summary(self) -> None:
-        managed = storage_usage_summary(self.storage_layout.root)
-        legacy = storage_usage_summary(self.storage_layout.project_root / "outputs")
-        docker = storage_usage_summary(self.storage_layout.project_root / "docker_workspace")
+    def _refresh_storage_summary(self, force: bool = False) -> None:
+        cache_path = self.storage_layout.config / "storage_summary.json"
+        if not force:
+            try:
+                payload = json.loads(cache_path.read_text(encoding="utf-8"))
+                if time.time() - float(payload["generated_at"]) < 1800:
+                    summaries = tuple(
+                        StorageUsageSummary(**payload[name])
+                        for name in ("managed", "legacy", "docker")
+                    )
+                    self._set_storage_summary_text(*summaries)
+                    return
+            except (OSError, ValueError, TypeError, KeyError):
+                pass
+
+        if getattr(self, "storage_summary_thread", None) is not None:
+            return
+        self.storage_summary_label.setText("存储占用正在后台统计，不影响其他操作……")
+        roots = (
+            self.storage_layout.root,
+            self.storage_layout.project_root / "outputs",
+            self.storage_layout.project_root / "docker_workspace",
+        )
+        self.storage_summary_thread = QThread(self)
+        self.storage_summary_worker = StorageSummaryWorker(roots)
+        self.storage_summary_worker.moveToThread(self.storage_summary_thread)
+        self.storage_summary_thread.started.connect(self.storage_summary_worker.run)
+        self.storage_summary_worker.finished.connect(self._storage_summary_ready)
+        self.storage_summary_worker.failed.connect(self._storage_summary_failed)
+        self.storage_summary_worker.finished.connect(self.storage_summary_thread.quit)
+        self.storage_summary_worker.failed.connect(self.storage_summary_thread.quit)
+        self.storage_summary_thread.finished.connect(self._storage_summary_thread_finished)
+        self.storage_summary_thread.finished.connect(self.storage_summary_thread.deleteLater)
+        self.storage_summary_thread.start()
+
+    def _storage_summary_ready(self, summaries: object) -> None:
+        managed, legacy, docker = summaries
+        self._set_storage_summary_text(managed, legacy, docker)
+        cache_path = self.storage_layout.config / "storage_summary.json"
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "generated_at": time.time(),
+            "managed": managed.__dict__,
+            "legacy": legacy.__dict__,
+            "docker": docker.__dict__,
+        }
+        temporary_path = cache_path.with_suffix(".tmp")
+        try:
+            temporary_path.write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            os.replace(temporary_path, cache_path)
+        except OSError:
+            temporary_path.unlink(missing_ok=True)
+
+    def _set_storage_summary_text(
+        self,
+        managed: StorageUsageSummary,
+        legacy: StorageUsageSummary,
+        docker: StorageUsageSummary,
+    ) -> None:
         logical_note = ""
         if managed.logical_bytes != managed.unique_bytes:
             logical_note = f"（逻辑文件 {format_bytes(managed.logical_bytes)}）"
@@ -2913,6 +2974,13 @@ class MainWindow(QMainWindow):
             f"旧成果 {format_bytes(legacy.unique_bytes)}，Docker 暂存 {format_bytes(docker.unique_bytes)}。"
             "应用管理的数据不会写入 C 盘。"
         )
+
+    def _storage_summary_failed(self, message: str) -> None:
+        self.storage_summary_label.setText(f"存储占用统计失败：{message}")
+
+    def _storage_summary_thread_finished(self) -> None:
+        self.storage_summary_thread = None
+        self.storage_summary_worker = None
 
     def _open_cleanup_dialog(self) -> None:
         if self._has_running_tasks():
@@ -2964,7 +3032,7 @@ class MainWindow(QMainWindow):
     def _storage_cleanup_finished(self, result) -> None:
         if self.cleanup_dialog is not None:
             self.cleanup_dialog.set_result(result)
-        self._refresh_storage_summary()
+        self._refresh_storage_summary(force=True)
         self._show_toast(f"缓存清理完成，释放 {format_bytes(result.released_bytes)}", tone="success")
 
     def _storage_cleanup_failed(self, message: str) -> None:
@@ -3524,6 +3592,12 @@ class MainWindow(QMainWindow):
             self.output_names_edit.setText(result.output_text)
             self.output_names_source = "recommended"
             self.statusBar().showMessage(f"已自动应用官方{result.scheme}：{len(result.output_names)}/{result.expected_count} 节点")
+        elif self.device_combo.currentText() == "MaixCAM2":
+            self.output_names_edit.clear()
+            self.output_names_source = "auto"
+            self.statusBar().showMessage(
+                f"MaixCAM2 官方输出节点不完整，已阻止回退到 graph outputs：{result.warning or result.reason}"
+            )
         self._flash_widget(self.output_names_edit)
         self._set_onnx_overview(info)
         self._refresh_node_table()
@@ -3652,6 +3726,18 @@ class MainWindow(QMainWindow):
         if not self.current_onnx_info:
             QMessageBox.information(self, "推荐输出节点", "请先解析 ONNX；PT 需先导出 ONNX 后才能推荐图节点。")
             return
+        compatibility = validate_onnx_conversion(
+            self.current_onnx_info,
+            self.yolo_combo.currentText(),
+            self.device_combo.currentText(),
+            self.output_names_edit.text().strip(),
+            self.output_names_source,
+        )
+        if compatibility.errors:
+            message = "\n".join(f"• {item}" for item in compatibility.errors)
+            self.statusBar().showMessage("模型兼容性检查未通过，未回填输出节点")
+            QMessageBox.warning(self, "模型兼容性检查未通过", message)
+            return
         result = recommend_outputs(self.current_onnx_info, self.yolo_combo.currentText(), self.device_combo.currentText())
         self.current_recommendation = result
         self.nodes_page.set_recommendation(result, self.device_combo.currentText(), self.yolo_combo.currentText())
@@ -3779,6 +3865,36 @@ class MainWindow(QMainWindow):
         if request.test_image and not request.test_image.exists(): issues.append(f"测试图片不存在：{request.test_image}")
         if not request.output_names and request.input_model.suffix.lower() == ".onnx": issues.append("output_names 为空，建议先解析/推荐输出节点")
         if request.device == "MaixCAM2": issues.append("提示：MaixCAM2 将生成 NPU/VNPU 双 axmodel")
+        try:
+            request_path = request.input_model.resolve()
+        except OSError:
+            request_path = request.input_model.absolute()
+        if self.current_pt_info:
+            try:
+                current_path = self.current_pt_info.path.resolve()
+            except OSError:
+                current_path = self.current_pt_info.path.absolute()
+            if current_path == request_path:
+                issues.extend(model_type_selection_errors(
+                    request.yolo_type,
+                    self.current_pt_info.yolo_type,
+                    self.current_pt_info.inference_reason,
+                ))
+        if self.current_onnx_info:
+            try:
+                current_path = self.current_onnx_info.path.resolve()
+            except OSError:
+                current_path = self.current_onnx_info.path.absolute()
+            if current_path == request_path:
+                compatibility = validate_onnx_conversion(
+                    self.current_onnx_info,
+                    request.yolo_type,
+                    request.device,
+                    request.output_names,
+                    request.output_names_source,
+                )
+                issues.extend(compatibility.errors)
+                issues.extend(f"提示：{notice}" for notice in compatibility.notices)
         try:
             result = preflight_conversion(request, self.settings, auto_start=True)
             request.resolved_backend = result.backend
@@ -4112,7 +4228,23 @@ class MainWindow(QMainWindow):
 
 
 def run_app() -> int:
+    if os.name == "nt":
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+                "MaixYoloConverter.Desktop"
+            )
+        except (AttributeError, OSError):
+            pass
     app = QApplication([])
     app.setAttribute(Qt.ApplicationAttribute.AA_DontUseNativeMenuBar, True)
-    win = MainWindow(); win.show()
+    app.setApplicationName("Maix YOLO Converter")
+    app.setApplicationDisplayName("Maix YOLO Converter")
+    icon_path = Path(__file__).parent / "assets" / "app_icon.ico"
+    if icon_path.is_file():
+        app.setWindowIcon(QIcon(str(icon_path)))
+    win = MainWindow()
+    if not app.windowIcon().isNull():
+        win.setWindowIcon(app.windowIcon())
+    win.show()
     return app.exec()

@@ -3,11 +3,15 @@
 import json
 import re
 import shutil
+import tarfile
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
+import onnx
+
+from .compatibility import validate_onnx_conversion, validate_prepared_graph_outputs
 from .config import AppSettings, Device, YoloType
 from .conversion_diagnostics import TransformValidationDiagnostic, parse_transform_validation
 from .env_utils import (
@@ -168,6 +172,7 @@ def build_variables(
         "docker_output_dir": docker_workdir,
         "docker_onnx_path": docker_path(onnx_path, docker_workdir),
         "docker_calib_dir": docker_calib_dir,
+        "docker_calibration_archive": f"{docker_workdir}/calibration.tar",
         "docker_test_image": docker_path(request.test_image or settings.default_test_image, docker_workdir),
         "docker_mlir_path": f"{docker_workdir}/{names['stem']}.mlir",
         "docker_calibration_table": f"{docker_workdir}/calibration_table",
@@ -206,6 +211,29 @@ def first_image_in_dir(path: Path | None) -> Path | None:
         if child.is_file() and child.suffix.lower() in IMAGE_SUFFIXES:
             return child
     return None
+
+
+def prepare_onnx_outputs(
+    source: Path,
+    target: Path,
+    input_names: list[str],
+    output_names: list[str],
+) -> Path:
+    if not input_names:
+        raise RuntimeError("ONNX 裁剪失败：没有可用输入节点")
+    if not output_names:
+        raise RuntimeError("ONNX 裁剪失败：没有可用输出节点")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(target.stem + ".tmp.onnx")
+    try:
+        onnx.utils.extract_model(
+            str(source), str(temporary), input_names, output_names, check_model=True,
+        )
+        temporary.replace(target)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+    return target
 
 
 def _paths_overlap(left: Path, right: Path) -> bool:
@@ -297,7 +325,7 @@ def preflight_conversion(request: ConversionRequest, settings: AppSettings, auto
             return ConversionPreflightResult(None, errors, notices, warnings)
         notices.append(f"已自动启动 Docker 容器：{container_name}")
     docker_tools = ["pulsar2"] if request.device == "MaixCAM2" else native_tools
-    statuses = docker_exec_check(container_name, docker_tools, login=request.device != "MaixCAM2")
+    statuses = docker_exec_check(container_name, docker_tools)
     missing = [f"{tool}: {statuses.get(tool, 'MISSING')}" for tool in docker_tools if statuses.get(tool, "MISSING").startswith(("MISSING", "ERROR"))]
     if missing:
         errors.append(f"Docker 容器 {container_name} 工具链不可用：{'；'.join(missing)}")
@@ -378,17 +406,17 @@ def docker_input_sync_commands(
     docker_onnx_path: str,
     docker_test_image: str,
     docker_calib_dir: str,
-    extra_files: tuple[tuple[Path, str], ...] = (),
+    config_files: tuple[tuple[Path, str], ...] = (),
 ) -> list[str]:
     assert_safe_docker_workdir(workdir)
     commands = [f'docker exec {container} bash -lc "rm -rf {workdir} && mkdir -p {workdir} {docker_calib_dir}"']
     commands.append(f"docker cp {quote_docker_cp_path(onnx_path)} {container}:{docker_onnx_path}")
-    for local_path, docker_path_value in extra_files:
-        commands.append(f"docker cp {quote_docker_cp_path(local_path)} {container}:{docker_path_value}")
     if test_image:
         commands.append(f"docker cp {quote_docker_cp_path(test_image)} {container}:{docker_test_image}")
     if calib_dir:
         commands.append(f"docker cp {quote_docker_cp_path(str(calib_dir) + '/.')} {container}:{docker_calib_dir}/")
+    for local_path, docker_path in config_files:
+        commands.append(f"docker cp {quote_docker_cp_path(local_path)} {container}:{docker_path}")
     return commands
 
 
@@ -427,19 +455,24 @@ def preview_docker_sync_commands(
     workdir = str(variables["docker_workdir"])
     test_image = resolve_test_image(request, settings) or request.test_image
     docker_test_image = f"{workdir}/{test_image.name}" if test_image else str(variables["docker_test_image"])
+    config_files = (
+        (
+            (output_dir / "calibration.tar", str(variables["docker_calibration_archive"])),
+            (output_dir / "npu_config.json", str(variables["docker_npu_config_path"])),
+            (output_dir / "vnpu_config.json", str(variables["docker_vnpu_config_path"])),
+        )
+        if request.device == "MaixCAM2" else ()
+    )
     inputs = docker_input_sync_commands(
         container,
         workdir,
         onnx_path,
         test_image,
-        request.calib_dir,
+        None if request.device == "MaixCAM2" else request.calib_dir,
         str(variables["docker_onnx_path"]),
         docker_test_image,
         str(variables["docker_calib_dir"]),
-        (
-            (output_dir / "npu_config.json", str(variables["docker_npu_config_path"])),
-            (output_dir / "vnpu_config.json", str(variables["docker_vnpu_config_path"])),
-        ) if request.device == "MaixCAM2" else (),
+        config_files,
     )
     outputs = docker_output_sync_commands(container, request, output_dir, variables)
     return inputs, outputs
@@ -471,27 +504,29 @@ def sync_inputs_to_docker(
         raise RuntimeError(f"Docker 同步失败：校准目录内没有图片：{request.calib_dir}")
 
     docker_calib_dir = str(variables["docker_calib_dir"])
-    extra_files: tuple[tuple[Path, str], ...] = ()
+    config_files: tuple[tuple[Path, str], ...] = ()
     if request.device == "MaixCAM2":
-        extra_files = (
+        config_files = (
+            (output_dir / "calibration.tar", str(variables["docker_calibration_archive"])),
             (output_dir / "npu_config.json", str(variables["docker_npu_config_path"])),
             (output_dir / "vnpu_config.json", str(variables["docker_vnpu_config_path"])),
         )
-        missing_configs = [str(local) for local, _remote in extra_files if not local.is_file()]
+        missing_configs = [str(path) for path, _docker_path in config_files if not path.is_file()]
         if missing_configs:
-            raise RuntimeError("Pulsar2 配置文件尚未生成：" + "、".join(missing_configs))
+            raise RuntimeError("Docker 同步失败：Pulsar2 配置不存在：" + "、".join(missing_configs))
     commands = docker_input_sync_commands(
         container,
         workdir,
         onnx_path,
         test_image,
-        request.calib_dir,
+        None if request.device == "MaixCAM2" else request.calib_dir,
         str(variables["docker_onnx_path"]),
         str(variables["docker_test_image"]),
         docker_calib_dir,
-        extra_files,
+        config_files,
     )
-    log("\n[Docker 同步] 正在同步 ONNX、测试图和校准集到容器...\n")
+    sync_description = "ONNX、测试图、校准包和 Pulsar2 配置" if request.device == "MaixCAM2" else "ONNX、测试图和校准集"
+    log(f"\n[Docker 同步] 正在同步 {sync_description} 到容器...\n")
     for command in commands:
         run_checked(runner, command, Path.cwd(), log, "Docker 输入文件同步失败")
     return commands
@@ -541,28 +576,54 @@ while not app.need_exit():
     path.write_text(text, encoding="utf-8")
 
 
-def pulsar2_config(request: ConversionRequest, output_names: str, npu_mode: str) -> dict[str, object]:
+def write_pulsar2_calibration_archive(output_dir: Path, request: ConversionRequest) -> tuple[Path, int]:
+    if not request.calib_dir or not request.calib_dir.is_dir():
+        raise RuntimeError("Pulsar2 校准目录不存在")
+    images = [
+        path for path in sorted(request.calib_dir.rglob("*"))
+        if path.is_file() and path.suffix.lower() in IMAGE_SUFFIXES
+    ][:max(1, request.calib_count)]
+    if not images:
+        raise RuntimeError(f"Pulsar2 校准目录内没有支持的图片：{request.calib_dir}")
+    archive = output_dir / "calibration.tar"
+    with tarfile.open(archive, "w") as stream:
+        for index, image in enumerate(images):
+            stream.add(image, arcname=f"images/{index:04d}_{image.name}", recursive=False)
+    return archive, len(images)
+
+
+def pulsar2_config(
+    request: ConversionRequest,
+    output_names: str,
+    npu_mode: str,
+    calibration_dataset: str | None = None,
+    calibration_size: int | None = None,
+) -> dict[str, object]:
     outputs = [x.strip() for x in output_names.split(",") if x.strip()]
     return {
-        "model_type": request.yolo_type,
+        "model_type": "ONNX",
         "npu_mode": npu_mode,
         "quant": {
             "input_configs": [
                 {
                     "tensor_name": request.input_name or "images",
-                    "calibration_dataset": str(request.calib_dir or ""),
-                    "calibration_size": request.calib_count,
+                    "calibration_dataset": calibration_dataset or str(request.calib_dir or ""),
+                    "calibration_size": calibration_size or request.calib_count,
                     "calibration_mean": [0, 0, 0],
                     "calibration_std": [255, 255, 255],
                 }
-            ]
+            ],
+            "calibration_method": "MinMax",
         },
         "input_processors": [
             {
                 "tensor_name": request.input_name or "images",
+                "tensor_format": "RGB",
+                "tensor_layout": "NCHW",
                 "src_format": "RGB",
-                "src_perm": [0, 1, 2],
-                "dst_perm": [0, 1, 2],
+                "src_dtype": "U8",
+                "src_layout": "NHWC",
+                "csc_mode": "NoCSC",
             }
         ],
         "output_processors": [{"tensor_name": name, "dst_perm": [0, 1, 2]} for name in outputs],
@@ -570,11 +631,21 @@ def pulsar2_config(request: ConversionRequest, output_names: str, npu_mode: str)
     }
 
 
-def write_pulsar2_configs(output_dir: Path, request: ConversionRequest, output_names: str) -> tuple[Path, Path]:
+def write_pulsar2_configs(
+    output_dir: Path,
+    request: ConversionRequest,
+    output_names: str,
+    calibration_dataset: str | None = None,
+    calibration_size: int | None = None,
+) -> tuple[Path, Path]:
     npu = output_dir / "npu_config.json"
     vnpu = output_dir / "vnpu_config.json"
-    npu.write_text(json.dumps(pulsar2_config(request, output_names, "NPU"), ensure_ascii=False, indent=2), encoding="utf-8")
-    vnpu.write_text(json.dumps(pulsar2_config(request, output_names, "VNPU"), ensure_ascii=False, indent=2), encoding="utf-8")
+    npu.write_text(json.dumps(pulsar2_config(
+        request, output_names, "NPU2", calibration_dataset, calibration_size,
+    ), ensure_ascii=False, indent=2), encoding="utf-8")
+    vnpu.write_text(json.dumps(pulsar2_config(
+        request, output_names, "NPU1", calibration_dataset, calibration_size,
+    ), ensure_ascii=False, indent=2), encoding="utf-8")
     return npu, vnpu
 
 
@@ -685,7 +756,23 @@ class ConverterService:
 
             selected_recommendation: RecommendationResult | None = None
             if onnx_info:
-                selected_recommendation = recommend_outputs(onnx_info, request.yolo_type, request.device)
+                compatibility = validate_onnx_conversion(
+                    onnx_info,
+                    request.yolo_type,
+                    request.device,
+                    request.output_names,
+                    output_names_source,
+                )
+                for notice in compatibility.notices:
+                    log(f"[模型兼容性] {notice}\n")
+                if compatibility.errors:
+                    for error in compatibility.errors:
+                        log(f"[模型兼容性][阻止转换] {error}\n")
+                    raise RuntimeError(
+                        "模型兼容性检查未通过：\n- "
+                        + "\n- ".join(compatibility.errors)
+                    )
+                selected_recommendation = compatibility.recommendation
                 may_replace = not request.output_names or output_names_source in {
                     "auto", "graph", "recommended", "recommended_fallback",
                 }
@@ -697,19 +784,51 @@ class ConverterService:
                         f"[输出节点] 已自动应用官方{output_scheme}：{request.output_names}\n"
                     )
                 elif not request.output_names:
+                    if request.device == "MaixCAM2":
+                        raise RuntimeError(
+                            "MaixCAM2 必须完整匹配当前模型的官方输出节点，"
+                            "不能回退到 graph outputs/output0。"
+                        )
                     request.output_names = ",".join(onnx_info.candidate_output_names)
                     output_names_source = "graph"
                     log(f"[输出节点] 官方推荐不完整，回退 graph outputs：{request.output_names}\n")
                 elif selected_recommendation.output_names and _same_outputs(request.output_names, selected_recommendation.output_text):
                     output_scheme = selected_recommendation.scheme
 
+            if request.device == "MaixCAM2" and onnx_info and request.output_names:
+                selected_outputs = [name.strip() for name in request.output_names.split(",") if name.strip()]
+                graph_outputs = [item.name for item in onnx_info.outputs]
+                if selected_outputs != graph_outputs:
+                    input_names = [item.name for item in onnx_info.inputs]
+                    prepared_path = output_dir / f"{onnx_path.stem}_maixcam2.onnx"
+                    onnx_path = prepare_onnx_outputs(onnx_path, prepared_path, input_names, selected_outputs)
+                    onnx_info = parse_onnx(onnx_path)
+                    log(
+                        "[ONNX 兼容] 已为 MaixCAM2 裁剪正式图输出："
+                        f"{selected_outputs}；源模型未修改。\n"
+                    )
+                prepared_errors = validate_prepared_graph_outputs(
+                    onnx_info, request.yolo_type, request.device, selected_outputs,
+                )
+                if prepared_errors:
+                    for error in prepared_errors:
+                        log(f"[ONNX 兼容][阻止转换] {error}\n")
+                    raise RuntimeError(
+                        "ONNX 输出验证未通过：\n- "
+                        + "\n- ".join(prepared_errors)
+                    )
+
             variables = build_variables(request, self.settings, output_dir, onnx_path, onnx_info, mud_path)
             output_names = str(variables["output_names"])
             if request.device == "MaixCAM2":
-                # Pulsar2 reads these files inside the container. Create them
-                # before Docker input synchronization so both local and Docker
-                # backends use the same generated configuration.
-                write_pulsar2_configs(output_dir, request, output_names)
+                calibration_archive, calibration_size = write_pulsar2_calibration_archive(output_dir, request)
+                calibration_dataset = (
+                    str(variables["docker_calibration_archive"])
+                    if variables["device_backend"] == "docker" else str(calibration_archive)
+                )
+                write_pulsar2_configs(
+                    output_dir, request, output_names, calibration_dataset, calibration_size,
+                )
             if variables["device_backend"] == "docker":
                 docker_sync_commands = sync_inputs_to_docker(self.runner, request, self.settings, output_dir, onnx_path, variables, log) if request.run_commands else []
                 commands.extend(docker_sync_commands)

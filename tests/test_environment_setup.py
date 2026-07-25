@@ -129,7 +129,8 @@ def test_plan_only_prepares_selected_device(tmp_path: Path, monkeypatch):
     monkeypatch.setattr("maix_yolo_converter.toolchain_setup.list_docker_images", lambda: [])
     layout = ProjectStorageLayout.from_project(tmp_path).ensure()
     service = ToolchainSetupService(layout, AppSettings(data_root=str(layout.root)))
-    plan = service.build_plan(("MaixCAM",), _snapshot(layout))
+    snapshot = replace(_snapshot(layout), system_drive="Z:")
+    plan = service.build_plan(("MaixCAM",), snapshot)
     assert not plan.blockers
     assert [item.device for item in plan.items] == ["MaixCAM"]
     assert plan.items[0].action == "pull"

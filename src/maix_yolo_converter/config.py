@@ -106,7 +106,7 @@ DEFAULT_MAIXCAM_DOCKER_TEMPLATE = (
     "--tolerance 0.85,0.45 --model {docker_cvimodel_path}\""
 )
 
-OLD_DEFAULT_MAIXCAM2_DOCKER_TEMPLATE = (
+PREVIOUS_DEFAULT_MAIXCAM2_DOCKER_TEMPLATE = (
     "docker exec {maixcam2_docker_container} bash -lc \"mkdir -p {docker_output_dir}/pulsar2_npu {docker_output_dir}/pulsar2_vnpu && "
     "cd {docker_output_dir} && "
     "{pulsar2_cmd} build --target_hardware AX620E --input {docker_onnx_path} "
@@ -115,8 +115,13 @@ OLD_DEFAULT_MAIXCAM2_DOCKER_TEMPLATE = (
     "--output_dir {docker_vnpu_output_dir} --config {docker_vnpu_config_path}\""
 )
 
-DEFAULT_MAIXCAM2_DOCKER_TEMPLATE = OLD_DEFAULT_MAIXCAM2_DOCKER_TEMPLATE.replace(
-    " bash -lc \"", " bash -c \"", 1,
+DEFAULT_MAIXCAM2_DOCKER_TEMPLATE = (
+    "docker exec {maixcam2_docker_container} bash -c \"mkdir -p {docker_output_dir}/pulsar2_npu {docker_output_dir}/pulsar2_vnpu && "
+    "cd {docker_output_dir} && "
+    "{pulsar2_cmd} build --target_hardware AX620E --input {docker_onnx_path} "
+    "--output_dir {docker_npu_output_dir} --config {docker_npu_config_path} && "
+    "{pulsar2_cmd} build --target_hardware AX620E --input {docker_onnx_path} "
+    "--output_dir {docker_vnpu_output_dir} --config {docker_vnpu_config_path}\""
 )
 
 
@@ -397,12 +402,9 @@ def _migrate_settings_data(data: dict[str, Any], project_root: Path | None = Non
         changed = True
     if version < 22:
         templates = dict(data.get("templates") or {})
-        existing = templates.get("maixcam2_docker")
-        if existing is None:
+        if templates.get("maixcam2_docker") == PREVIOUS_DEFAULT_MAIXCAM2_DOCKER_TEMPLATE:
             templates["maixcam2_docker"] = DEFAULT_MAIXCAM2_DOCKER_TEMPLATE
-        elif existing == OLD_DEFAULT_MAIXCAM2_DOCKER_TEMPLATE:
-            templates["maixcam2_docker"] = DEFAULT_MAIXCAM2_DOCKER_TEMPLATE
-        data["templates"] = templates
+            data["templates"] = templates
         data["settings_version"] = CURRENT_SETTINGS_VERSION
         changed = True
     return data, changed

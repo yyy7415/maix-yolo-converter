@@ -9,6 +9,7 @@ from ..pt_inspection import PtInspectionService
 from ..training import TrainingRequest, TrainingService
 from ..workflow import ConversionRequest, ConverterService
 from ..pretrained_models import PretrainedModelManager
+from ..storage import storage_usage_summary
 from ..storage_cleanup import CleanupPlan, CleanupToken, StorageCleanupService
 from ..dataset_merge import DatasetMergePlan, DatasetMergeService
 
@@ -103,6 +104,21 @@ class StorageCleanupScanWorker(QObject):
     def run(self) -> None:
         try:
             self.finished.emit(self.service.scan(token=self.token))
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class StorageSummaryWorker(QObject):
+    finished = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, roots: tuple[Path, Path, Path]) -> None:
+        super().__init__()
+        self.roots = roots
+
+    def run(self) -> None:
+        try:
+            self.finished.emit(tuple(storage_usage_summary(root) for root in self.roots))
         except Exception as exc:
             self.failed.emit(str(exc))
 

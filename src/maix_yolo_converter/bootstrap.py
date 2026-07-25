@@ -28,9 +28,19 @@ def _venv_python(root: Path) -> Path:
     return root / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
-def inspect_runtime(python: Path) -> dict[str, object]:
+def inspect_runtime(python: Path, include_accelerator: bool = True) -> dict[str, object]:
     if not python.is_file():
         return {"python": str(python), "basic_valid": False, "runtime_ready": False, "missing_modules": list(REQUIRED_MODULES)}
+    accelerator_probe = """
+try:
+    import torch
+    result["torch_version"] = str(torch.__version__)
+    result["cuda_available"] = bool(torch.cuda.is_available())
+    if result["cuda_available"]:
+        result["cuda_devices"] = [torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())]
+except Exception as exc:
+    result["torch_error"] = str(exc)
+""" if include_accelerator else ""
     code = f"""
 import importlib.util, json, struct, sys
 mods = {REQUIRED_MODULES!r}
@@ -49,14 +59,7 @@ result = {{
     "cuda_available": False,
     "cuda_devices": [],
 }}
-try:
-    import torch
-    result["torch_version"] = str(torch.__version__)
-    result["cuda_available"] = bool(torch.cuda.is_available())
-    if result["cuda_available"]:
-        result["cuda_devices"] = [torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())]
-except Exception as exc:
-    result["torch_error"] = str(exc)
+{accelerator_probe}
 result["basic_valid"] = (
     sys.version_info[0] == {MIN_PYTHON_VERSION[0]}
     and sys.version_info[1] >= {MIN_PYTHON_VERSION[1]}
@@ -78,7 +81,28 @@ print(json.dumps(result, ensure_ascii=False))
 
 
 def _ready(python: Path) -> bool:
-    return bool(inspect_runtime(python).get("runtime_ready"))
+    return bool(inspect_runtime(python, include_accelerator=False).get("runtime_ready"))
+
+
+def merge_cached_accelerator(
+    data_root: Path,
+    python: Path,
+    inspection: dict[str, object],
+) -> dict[str, object]:
+    """Reuse accelerator metadata from the last full probe during fast startup."""
+    bootstrap = data_root / "config" / "bootstrap.json"
+    try:
+        cached = json.loads(bootstrap.read_text(encoding="utf-8"))
+        cached_python = Path(str(cached.get("conversion_python") or "")).resolve()
+        if cached_python != python.resolve():
+            return inspection
+        merged = dict(inspection)
+        for key in ("torch_version", "cuda_available", "cuda_devices"):
+            if key in cached:
+                merged[key] = cached[key]
+        return merged
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        return inspection
 
 
 def persist_runtime(
@@ -250,10 +274,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--source", default="")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
-    base = inspect_runtime(args.base_python)
+    base = merge_cached_accelerator(
+        args.data_root,
+        args.base_python,
+        inspect_runtime(args.base_python, include_accelerator=False),
+    )
     if args.dry_run:
         managed_python = _venv_python(args.data_root / "envs" / "converter")
-        managed = inspect_runtime(managed_python)
+        managed = (
+            base
+            if managed_python.resolve() == args.base_python.resolve()
+            else merge_cached_accelerator(
+                args.data_root,
+                managed_python,
+                inspect_runtime(managed_python, include_accelerator=False),
+            )
+        )
         if base.get("runtime_ready"):
             action = "reuse_existing"
             selected = str(base.get("python") or args.base_python)
@@ -273,7 +309,11 @@ def main(argv: list[str] | None = None) -> int:
         _launch(Path(str(base["python"])), args.project_root, args.data_root, mode, source, base)
         return 0
     managed_python = _venv_python(args.data_root / "envs" / "converter")
-    managed = inspect_runtime(managed_python)
+    managed = merge_cached_accelerator(
+        args.data_root,
+        managed_python,
+        inspect_runtime(managed_python, include_accelerator=False),
+    )
     if managed.get("runtime_ready"):
         persist_runtime(args.data_root, managed, "managed", "项目转换环境")
         _launch(managed_python, args.project_root, args.data_root, "managed", "项目转换环境", managed)

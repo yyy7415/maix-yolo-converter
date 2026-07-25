@@ -76,7 +76,14 @@ $forbiddenExtensions = @(
     ".jpg", ".jpeg", ".png", ".zip", ".7z", ".rar", ".tar", ".gz", ".log"
 )
 $stageFiles = @(Get-ChildItem -LiteralPath $StageRoot -Recurse -File)
-$forbidden = @($stageFiles | Where-Object { $_.Extension.ToLowerInvariant() -in $forbiddenExtensions })
+$allowedImagePaths = @(
+    "src/maix_yolo_converter/presentation/assets/app_icon.png"
+)
+$forbidden = @($stageFiles | Where-Object {
+    $relative = $_.FullName.Substring($StageRoot.Length).TrimStart('\', '/').Replace('\', '/')
+    $_.Extension.ToLowerInvariant() -in $forbiddenExtensions -and
+    $relative -notin $allowedImagePaths
+})
 if ($forbidden.Count -gt 0) {
     throw "Release staging contains forbidden artifact types: $($forbidden.Name -join ', ')"
 }

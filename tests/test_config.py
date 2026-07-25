@@ -1,6 +1,6 @@
 ﻿from pathlib import Path
 
-from maix_yolo_converter.config import AppSettings, DEFAULT_CLIP_MODEL, DEFAULT_MAIXCAM2_DOCKER_TEMPLATE, DEFAULT_MAIXCAM2_TEMPLATE, DEFAULT_MAIXCAM_DOCKER_TEMPLATE, DEFAULT_MAIXCAM_TEMPLATE, DEFAULT_TRAIN_ULTRALYTICS, DEFAULT_TRAIN_YOLOV5, OLD_DEFAULT_MAIXCAM2_DOCKER_TEMPLATE, OLD_DEFAULT_TRAIN_ULTRALYTICS, PREVIOUS_DEFAULT_TRAIN_ULTRALYTICS, SUPPORTED_YOLO_TYPES, load_settings, save_settings
+from maix_yolo_converter.config import AppSettings, DEFAULT_CLIP_MODEL, DEFAULT_MAIXCAM2_DOCKER_TEMPLATE, DEFAULT_MAIXCAM2_TEMPLATE, DEFAULT_MAIXCAM_DOCKER_TEMPLATE, DEFAULT_MAIXCAM_TEMPLATE, DEFAULT_TRAIN_ULTRALYTICS, DEFAULT_TRAIN_YOLOV5, OLD_DEFAULT_TRAIN_ULTRALYTICS, PREVIOUS_DEFAULT_MAIXCAM2_DOCKER_TEMPLATE, PREVIOUS_DEFAULT_TRAIN_ULTRALYTICS, SUPPORTED_YOLO_TYPES, load_settings, save_settings
 
 
 def test_settings_migration_updates_templates(monkeypatch, tmp_path: Path):
@@ -40,11 +40,11 @@ def test_default_templates_include_required_flags():
     assert "bash -lc" not in s.templates.maixcam2_docker
 
 
-def test_v21_migrates_only_old_pulsar2_default_template(tmp_path: Path):
+def test_v21_migrates_only_previous_pulsar2_default_template(tmp_path: Path):
     old_path = tmp_path / "old.yaml"
     old_path.write_text(
         "settings_version: 21\ntemplates:\n  maixcam2_docker: "
-        + repr(OLD_DEFAULT_MAIXCAM2_DOCKER_TEMPLATE)
+        + repr(PREVIOUS_DEFAULT_MAIXCAM2_DOCKER_TEMPLATE)
         + "\n",
         encoding="utf-8",
     )

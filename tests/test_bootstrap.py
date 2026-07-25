@@ -20,7 +20,7 @@ def test_complete_existing_runtime_is_adopted_without_creating_venv(tmp_path: Pa
     base = tmp_path / "conda" / "python.exe"
     data = tmp_path / "data"
     calls: dict[str, object] = {}
-    monkeypatch.setattr(bootstrap, "inspect_runtime", lambda path: _runtime(Path(path)))
+    monkeypatch.setattr(bootstrap, "inspect_runtime", lambda path, **_kwargs: _runtime(Path(path)))
     monkeypatch.setattr(bootstrap, "persist_runtime", lambda root, info, mode, source, lock_hash="": calls.update(persist=(root, mode, source)))
     monkeypatch.setattr(bootstrap, "_launch", lambda python, project, root, mode, source, info: calls.update(launch=(python, mode, source)))
 
@@ -41,7 +41,7 @@ def test_complete_existing_runtime_is_adopted_without_creating_venv(tmp_path: Pa
 
 def test_dry_run_reports_reuse_without_writing_or_launching(tmp_path: Path, monkeypatch, capsys):
     base = tmp_path / "python.exe"
-    monkeypatch.setattr(bootstrap, "inspect_runtime", lambda path: _runtime(Path(path)) if Path(path) == base else {"runtime_ready": False})
+    monkeypatch.setattr(bootstrap, "inspect_runtime", lambda path, **_kwargs: _runtime(Path(path)) if Path(path) == base else {"runtime_ready": False})
     monkeypatch.setattr(bootstrap, "persist_runtime", lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("dry-run 不应写配置")))
     monkeypatch.setattr(bootstrap, "_launch", lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("dry-run 不应启动 GUI")))
     result = bootstrap.main([

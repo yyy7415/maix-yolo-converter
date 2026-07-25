@@ -18,7 +18,7 @@ def test_public_release_metadata_and_license_are_consistent():
     package = (ROOT / "src" / "maix_yolo_converter" / "__init__.py").read_text(encoding="utf-8")
     project_version = re.search(r'(?m)^version\s*=\s*"([^"]+)"', pyproject).group(1)
     package_version = re.search(r'__version__\s*=\s*"([^"]+)"', package).group(1)
-    assert project_version == package_version == "0.2.2"
+    assert project_version == package_version == "0.2.3"
     assert 'requires-python = ">=3.10"' in pyproject
     assert '"PySide6>=6.11.1"' in pyproject
     assert '"onnx>=1.22.0"' in pyproject
@@ -37,7 +37,7 @@ def test_release_stage_is_small_and_contains_no_models_or_data(tmp_path: Path):
         [
             "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
             "-File", str(ROOT / "scripts" / "build_release.ps1"),
-            "-Version", "0.2.2", "-ReleaseRoot", str(release_root),
+            "-Version", "0.2.3", "-ReleaseRoot", str(release_root),
         ],
         cwd=ROOT,
         capture_output=True,
@@ -49,7 +49,7 @@ def test_release_stage_is_small_and_contains_no_models_or_data(tmp_path: Path):
     assert result.returncode == 0, result.stdout + result.stderr
     stage = release_root / "stage"
     manifest = json.loads((stage / "release-manifest.json").read_text(encoding="utf-8-sig"))
-    assert manifest["version"] == "0.2.2"
+    assert manifest["version"] == "0.2.3"
     assert manifest["includes_python"] is False
     assert manifest["includes_models"] is False
     assert manifest["includes_toolchains"] is False
@@ -57,8 +57,13 @@ def test_release_stage_is_small_and_contains_no_models_or_data(tmp_path: Path):
     assert (stage / "src" / "maix_yolo_converter" / "main.py").is_file()
     assert not list(stage.rglob("*.egg-info"))
     assert sum(path.stat().st_size for path in stage.rglob("*") if path.is_file()) < 5 * 1024 * 1024
-    forbidden = {".pt", ".onnx", ".mlir", ".cvimodel", ".axmodel", ".npz", ".jpg", ".png"}
+    forbidden = {".pt", ".onnx", ".mlir", ".cvimodel", ".axmodel", ".npz", ".jpg"}
     assert not [path for path in stage.rglob("*") if path.is_file() and path.suffix.lower() in forbidden]
+    png_files = [
+        path.relative_to(stage).as_posix()
+        for path in stage.rglob("*.png")
+    ]
+    assert png_files == ["src/maix_yolo_converter/presentation/assets/app_icon.png"]
 
 
 def test_installer_enforces_non_system_drive_and_release_workflow_is_guarded():

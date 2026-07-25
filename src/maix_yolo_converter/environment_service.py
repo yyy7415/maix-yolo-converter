@@ -54,7 +54,11 @@ def _docker_data_location(runner: Callable[[list[str], float], tuple[int, str]] 
         Path(os.environ.get("APPDATA", "")) / "Docker" / "settings.json",
     )
     for path in candidates:
-        if not path.is_file():
+        try:
+            is_file = path.is_file()
+        except OSError:
+            continue
+        if not is_file:
             continue
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -66,7 +70,11 @@ def _docker_data_location(runner: Callable[[list[str], float], tuple[int, str]] 
                 return value.strip()
     local_app_data = Path(os.environ.get("LOCALAPPDATA", ""))
     default_wsl_disk = local_app_data / "Docker" / "wsl"
-    if default_wsl_disk.exists():
+    try:
+        default_wsl_disk_exists = default_wsl_disk.exists()
+    except OSError:
+        default_wsl_disk_exists = False
+    if default_wsl_disk_exists:
         return str(default_wsl_disk)
     code, output = runner(["docker", "info", "--format", "{{.DockerRootDir}}"], 12.0)
     return output if code == 0 else ""

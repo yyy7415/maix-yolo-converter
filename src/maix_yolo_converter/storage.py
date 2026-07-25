@@ -182,8 +182,12 @@ def storage_usage_summary(root: str | Path) -> StorageUsageSummary:
 
 
 def _file_identity(path: Path, stat: os.stat_result) -> tuple[int, int]:
+    # Modern Python exposes the stable Windows file index as st_ino. Prefer it
+    # over opening every file through Win32 just to retrieve the same identity.
+    if stat.st_ino:
+        return stat.st_dev, stat.st_ino
     if os.name != "nt":
-        return stat.st_dev, stat.st_ino or hash(path.resolve())
+        return stat.st_dev, hash(path.resolve())
     try:
         import ctypes
         from ctypes import wintypes

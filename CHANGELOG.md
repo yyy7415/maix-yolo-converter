@@ -2,17 +2,33 @@
 
 All notable changes are documented in this file.
 
-## [0.2.2] - 2026-07-20
+## [0.2.3] - 2026-07-25
+
+### Added
+
+- Added a dedicated multi-resolution Windows icon for the launcher, taskbar and
+  application windows.
+
+### Changed
+
+- Added a saved-environment fast path to the Windows launcher so normal startup
+  no longer enumerates every Conda, PATH and registry Python candidate.
+- Split lightweight module validation from the full CUDA/PyTorch probe; normal
+  startup reuses cached accelerator metadata while first-time setup retains the
+  complete hardware check.
+
+## [0.2.2] - 2026-07-25
 
 ### Fixed
 
-- Run MaixCAM2 Pulsar2 capability checks and Docker conversion commands with
-  non-login shells so the container's configured Python environment remains active.
-- Report Pulsar2 import failures instead of inferring readiness from an image tag.
-- Copy generated `npu_config.json` and `vnpu_config.json` into the container
-  work directory before invoking `pulsar2 build`.
-- Migrate only the old default MaixCAM2 Docker template to the corrected shell
-  form while preserving user-defined templates.
+- Block conversion when the selected YOLO family does not match the PT or ONNX
+  model structure.
+- Require the complete official MaixCAM2 output contract: three outputs for
+  YOLOv5/YOLOv8/YOLO11 and six one-to-one outputs for YOLO26.
+- Remove the unsafe MaixCAM2 fallback to a generic graph output such as
+  `output0`, and verify the prepared ONNX graph outputs before Pulsar2 runs.
+- Reject manual MaixCAM2 output-node lists that differ from the detected
+  model's official ordered recommendation.
 
 ## [0.2.1] - 2026-07-20
 
@@ -94,7 +110,6 @@ All notable changes are documented in this file.
 [0.1.4]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.1.4
 [0.2.0]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.2.0
 [0.2.1]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.2.1
-[0.2.2]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.2.2
 [0.1.2]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.1.2
 [0.1.1]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.1.1
 [0.1.0]: https://github.com/chushengzhink/maix-yolo-converter/releases/tag/v0.1.0
